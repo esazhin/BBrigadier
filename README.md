@@ -1,4 +1,6 @@
-# ExciteBBD
+# BBrigadier (ExciteBBD)
+
+![BBrigadier CLAP main plugin page](docs/bbrigadier-clap.png)
 
 An exciter / resonator synth voice whose resonator is a **bucket-brigade delay line** (BBD) in a filtered feedback
 loop, the per-voice architecture of Morphor's ECHON 6 (used as the reference; ExciteBBD contains nothing from it).
