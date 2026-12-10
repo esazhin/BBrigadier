@@ -1,0 +1,67 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+name = String Section
+# STRING SECTION (matched 2026-12-10 to VSCO 2 CE cello / violin sections, sustain + vibrato, CC0). Bowed: each lane's
+# saw is played DRY at 70 % (Dry/Wet 30 %; the loop adds the body and the BBD warble), attack 300 / 400 ms up to a
+# full sustain, a little noise (the bow); filter 1 = OB 24 at 6 kHz, key-tracked (a section has nothing above
+# ~5 kHz on low notes: -40 dB); output high-pass 120 Hz (a cello section's fundamental sits under its harmonics).
+# lane A
+exnoise = 8
+nrate = 9000
+eatt = 300
+esus = 100
+erel = 700
+evel = 40
+incut = 12000
+fb = 90
+stages = 3
+hiss = 3
+rdamp = 20
+fbcut = 12000
+lrate = 5.2
+lpitch = 8
+detune = 12
+analog = 60
+spread = 70
+sendch = 35
+level = -17
+mix = 30
+ofmode = 100
+ofcut = 120
+f1cut = 6000
+f1model = 2
+f1key = 35
+# lane B
+b_exshape = 2
+b_exnoise = 8
+b_exfine = 9
+b_eatt = 400
+b_esus = 100
+b_erel = 900
+b_evel = 40
+b_incut = 12000
+b_rfine = 9
+b_fb = 91
+b_stages = 3
+b_hiss = 3
+b_rdamp = 20
+b_fbcut = 10000
+b_level = -19
+b_lrate = 4.7
+b_lpitch = 9
+b_detune = 15
+b_analog = 70
+b_voices = 8
+b_spread = 90
+b_spmode = 1
+b_sendch = 35
+b_mix = 30
+b_ofmode = 100
+b_ofcut = 120
+b_f1cut = 6000
+b_f1model = 2
+b_f1key = 35
+# globals
+rvon = 1
+rveng = 2
+rvsize = 4
+rvamt = 25

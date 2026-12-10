@@ -1,0 +1,65 @@
+diff --git a/src/wrapasvst3.h b/src/wrapasvst3.h
+index b2d4345..4515b0a 100644
+--- a/src/wrapasvst3.h
++++ b/src/wrapasvst3.h
+@@ -253,8 +253,8 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
+   //---Interface--------------------------------------------------------------------------
+   OBJ_METHODS(ClapAsVst3, SingleComponentEffect)
+   DEFINE_INTERFACES
+-  // dynamic interfaces
+-  if (::Steinberg::FUnknownPrivate::iidEqual(iid, IMidiMapping::iid))
++  // dynamic interfaces (vst3sdk 3.8.1 DEFINE_INTERFACES names parameter _iid)
++  if (::Steinberg::FUnknownPrivate::iidEqual(_iid, IMidiMapping::iid))
+   {
+     // when queried for the IMididMapping interface, check if the CLAP supports MIDI dialect on the MIDI Input busses and only return IMidiMapping then
+     if (_useIMidiMapping)
+@@ -262,35 +262,35 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
+       DEF_INTERFACE(IMidiMapping)
+     }
+   }
+-  if (::Steinberg::FUnknownPrivate::iidEqual(iid, IContextMenuTarget::iid))
++  if (::Steinberg::FUnknownPrivate::iidEqual(_iid, IContextMenuTarget::iid))
+   {
+     if (_plugin && _plugin->_ext._contextmenu)
+     {
+       DEF_INTERFACE(IContextMenuTarget);
+     }
+   }
+-  if (::Steinberg::FUnknownPrivate::iidEqual(iid, IPlugInEntryPoint::iid))
++  if (::Steinberg::FUnknownPrivate::iidEqual(_iid, IPlugInEntryPoint::iid))
+   {
+     if (_plugin && _plugin->_ext._ara)
+     {
+       DEF_INTERFACE(IPlugInEntryPoint)
+     }
+   }
+-  if (::Steinberg::FUnknownPrivate::iidEqual(iid, IPlugInEntryPoint2::iid))
++  if (::Steinberg::FUnknownPrivate::iidEqual(_iid, IPlugInEntryPoint2::iid))
+   {
+     if (_plugin && _plugin->_ext._ara)
+     {
+       DEF_INTERFACE(IPlugInEntryPoint2)
+     }
+   }
+-  if (::Steinberg::FUnknownPrivate::iidEqual(iid, Presonus::IGainReductionInfo::iid))
++  if (::Steinberg::FUnknownPrivate::iidEqual(_iid, Presonus::IGainReductionInfo::iid))
+   {
+     if (_plugin && _plugin->_ext._gainreduc)
+     {
+       DEF_INTERFACE(Presonus::IGainReductionInfo);
+     }
+   }
+-  if (::Steinberg::FUnknownPrivate::iidEqual(iid, Steinberg::Vst::ChannelContext::IInfoListener::iid))
++  if (::Steinberg::FUnknownPrivate::iidEqual(_iid, Steinberg::Vst::ChannelContext::IInfoListener::iid))
+   {
+     if (_plugin && _plugin->_ext._trackinfo)
+     {
+@@ -298,7 +298,7 @@ class ClapAsVst3 : public Steinberg::Vst::SingleComponentEffect,
+     }
+   }
+ 
+-  if (::Steinberg::FUnknownPrivate::iidEqual(iid, Steinberg::Vst::IPrefetchableSupport::iid))
++  if (::Steinberg::FUnknownPrivate::iidEqual(_iid, Steinberg::Vst::IPrefetchableSupport::iid))
+   {
+     if (_plugin && _plugin->_ext._render)
+     {

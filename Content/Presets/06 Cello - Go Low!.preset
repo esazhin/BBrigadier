@@ -1,0 +1,15 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+name = Cello - Go Low!
+exshape = 2.13499999
+exnoise = 70
+nrate = 8010.8999
+exlvl = 82
+edly = 0.5
+edec = 1063.40002
+esus = 34
+evel = 49
+rfine = 3
+fb = 102.879997
+hiss = 46
+drive = 12.5
+legato = 1

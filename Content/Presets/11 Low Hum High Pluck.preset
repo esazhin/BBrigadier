@@ -1,0 +1,27 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+name = Low Hum High Pluck
+exnoise = 55.9090004
+exext = 8.18200016
+eatt = 0.112800002
+esus = 15.9090004
+incut = 1869.08398
+fb = 96.8860016
+stages = 3
+hiss = 82.7269974
+rdamp = 75.9089966
+fbcut = 6205.85791
+lrate = 1.11399996
+lpitch = 31.8180008
+epitch = 1.745
+b_exnoise = 44.0909996
+b_exlvl = 27.0451984
+b_esus = 0.455000013
+b_x2on = 1
+b_x2shape = 2.05900002
+b_x2noise = 56.8180008
+b_x2lvl = 42.9547997
+b_lshape = 1
+b_lpitch = 11.3640003
+b_voices = 8
+b_spread = 100
+b_spmode = 1

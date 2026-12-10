@@ -1,0 +1,71 @@
+diff --git a/DSP/ModulatedAllpass.h b/DSP/ModulatedAllpass.h
+index a661fa7..d2fcbfa 100644
+--- a/DSP/ModulatedAllpass.h
++++ b/DSP/ModulatedAllpass.h
+@@ -31,7 +31,7 @@ namespace Cloudseed
+ 	class ModulatedAllpass
+ 	{
+ 	public:
+-		static const int DelayBufferSize = 19200; // 100ms at 192Khz
++		static const int DelayBufferSize = 9600; // 100ms at 96Khz (BBrigadier: was 19200, 192 kHz)
+ 		static const int ModulationUpdateRate = 8;
+ 
+ 	private:
+diff --git a/DSP/ModulatedDelay.h b/DSP/ModulatedDelay.h
+index 9e26984..2e7a911 100644
+--- a/DSP/ModulatedDelay.h
++++ b/DSP/ModulatedDelay.h
+@@ -33,7 +33,7 @@ namespace Cloudseed
+ 	private:
+ 
+ 		static const int ModulationUpdateRate = 8;
+-		static const int DelayBufferSize = 192000 * 2;
++		static const int DelayBufferSize = 131072;   // BBrigadier: was 192000 * 2 (2 s at 192 kHz); 1.36 s at 96 kHz covers the 1 s line + modulation
+ 
+ 		float delayBuffer[DelayBufferSize] = { 0 };
+ 		int writeIndex;
+diff --git a/DSP/MultitapDelay.h b/DSP/MultitapDelay.h
+index 982bc6b..d2f0e56 100644
+--- a/DSP/MultitapDelay.h
++++ b/DSP/MultitapDelay.h
+@@ -35,7 +35,7 @@ namespace Cloudseed
+ 	{
+ 	public:
+ 		static const int MaxTaps = 256;
+-		static const int DelayBufferSize = 192000 * 2;
++		static const int DelayBufferSize = 131072;   // BBrigadier: was 192000 * 2 (2 s at 192 kHz); 1.36 s at 96 kHz covers the 1 s line + modulation
+ 
+ 	private:
+ 		float delayBuffer[DelayBufferSize] = { 0 };
+diff --git a/DSP/ReverbChannel.h b/DSP/ReverbChannel.h
+index 570d78b..5cb6256 100644
+--- a/DSP/ReverbChannel.h
++++ b/DSP/ReverbChannel.h
+@@ -28,6 +28,8 @@ THE SOFTWARE.
+ #include "ModulatedDelay.h"
+ #include "MultitapDelay.h"
+ #include "RandomBuffer.h"
++#include "LcgRandom.h"
++#include <climits>
+ #include "Lp1.h"
+ #include "Hp1.h"
+ #include "DelayLine.h"
+@@ -390,7 +392,17 @@ namespace Cloudseed
+ 			auto lateDiffusionModAmount = Ms2Samples(paramsScaled[Parameter::LateDiffuseModAmount]);
+ 			auto lateDiffusionModRate = paramsScaled[Parameter::LateDiffuseModRate];
+ 
+-			auto delayLineSeeds = RandomBuffer::Generate(delayLineSeed, TotalLineCount * 3, crossSeed);
++			// BBrigadier patch: the same numbers as RandomBuffer::Generate(delayLineSeed, TotalLineCount * 3, crossSeed),
++			// into a fixed array (Generate builds std::vectors: an allocation on the audio thread at every decay / size move)
++			float delayLineSeeds[TotalLineCount * 3];
++			{
++				LcgRandom ra((uint64_t)delayLineSeed), rb(~(uint64_t)delayLineSeed);
++				for (int i = 0; i < TotalLineCount * 3; i++)
++				{
++					const float a = ra.NextUInt() / (float)UINT_MAX, b = rb.NextUInt() / (float)UINT_MAX;
++					delayLineSeeds[i] = a * (1 - crossSeed) + b * crossSeed;
++				}
++			}
+ 
+ 			for (int i = 0; i < TotalLineCount; i++)
+ 			{

@@ -1,0 +1,150 @@
+cmake_minimum_required(VERSION 3.21)
+project(BBrigadier VERSION 0.9.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+
+# Paths (overridable via -D...)
+get_filename_component(PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
+set(SDK_DIR "${PROJECT_ROOT}/../Sixteen04/sdk" CACHE PATH "inMusic MPC SDK root")
+set(SIXTEEN04_EXT "${PROJECT_ROOT}/../Sixteen04/desktop/external" CACHE PATH "Sixteen04 external dir (clap, sst-*)")
+set(CLAP_SDK_ROOT "${SIXTEEN04_EXT}/clap" CACHE PATH "CLAP SDK root")
+set(VST3_SDK_ROOT "${PROJECT_ROOT}/external/vst3sdk" CACHE PATH "Steinberg VST3 SDK root")
+set(WIN_DEPS_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/build-win-deps" CACHE PATH "Static Windows Cairo prefix (include/, lib/)")
+set(ASSET_OUT_DIR "${CMAKE_BINARY_DIR}/out" CACHE PATH "Output directory for built plugins")
+
+set(CLAP_WRAPPER_DOWNLOAD_DEPENDENCIES OFF CACHE BOOL "" FORCE)
+set(CLAP_WRAPPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(CLAP_WRAPPER_COPY_AFTER_BUILD OFF CACHE BOOL "" FORCE)
+set(CLAP_SUPPORTS_ALL_NOTE_EXPRESSIONS ON CACHE BOOL "" FORCE)
+
+add_subdirectory("${PROJECT_ROOT}/external/clap-wrapper" "${CMAKE_BINARY_DIR}/clap-wrapper" EXCLUDE_FROM_ALL)
+
+# ---- Core CLAP implementation static library (single source of truth: desktop/clap_entry.cpp) ----
+add_library(bbrigadier-impl STATIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/clap_entry.cpp"
+)
+
+target_compile_definitions(bbrigadier-impl PRIVATE
+    EXCITEBBD_DESKTOP=1
+    EXCITEBBD_HQ=1
+    EXCITEBBD_NO_CLAP_EXPORT=1
+    FMT_HEADER_ONLY=1
+    SIMDE_UNAVAILABLE=1
+    NDEBUG
+)
+
+target_include_directories(bbrigadier-impl PRIVATE
+    "${SDK_DIR}/framework"
+    "${PROJECT_ROOT}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
+target_include_directories(bbrigadier-impl SYSTEM PRIVATE
+    "${SIXTEEN04_EXT}/sst-filters/include"
+    "${SIXTEEN04_EXT}/sst-basic-blocks/include"
+    "${SIXTEEN04_EXT}/sst-effects/include"
+    "${PROJECT_ROOT}/external/CloudSeedCore"
+    "${PROJECT_ROOT}/external/fmt/include"
+)
+
+target_link_libraries(bbrigadier-impl PUBLIC
+    clap
+    clap-wrapper-extensions
+)
+
+if (MSVC)
+    target_compile_options(bbrigadier-impl PRIVATE /O2 /Zc:__cplusplus /bigobj /wd4244 /wd4267 /wd4305 /wd4996)
+    target_compile_definitions(bbrigadier-impl PRIVATE _USE_MATH_DEFINES NOMINMAX WIN32_LEAN_AND_MEAN)
+else()
+    target_compile_options(bbrigadier-impl PRIVATE
+        -O2 -fno-math-errno -fno-trapping-math -march=x86-64-v2
+        -Wall -Wextra -Wno-unused-parameter
+    )
+    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU")
+        target_compile_options(bbrigadier-impl PRIVATE -fno-char8_t)
+    endif()
+endif()
+
+# ---- Platform GUI & Cairo linking ----
+if (WIN32)
+    if (EXISTS "${WIN_DEPS_PREFIX}/include/cairo/cairo.h")
+        message(STATUS "BBrigadier: linking static Windows Cairo from ${WIN_DEPS_PREFIX}")
+        target_compile_definitions(bbrigadier-impl PRIVATE CAIRO_WIN32_STATIC_BUILD=1)
+        target_include_directories(bbrigadier-impl SYSTEM PRIVATE "${WIN_DEPS_PREFIX}/include")
+        target_link_libraries(bbrigadier-impl PUBLIC
+            "${WIN_DEPS_PREFIX}/lib/libcairo.a"
+            "${WIN_DEPS_PREFIX}/lib/libpixman-1.a"
+            "${WIN_DEPS_PREFIX}/lib/libpng16.a"
+            "${WIN_DEPS_PREFIX}/lib/libz.a"
+            gdi32 msimg32 user32 ole32 shell32 uuid shlwapi
+        )
+    else()
+        find_package(PkgConfig QUIET)
+        find_library(CAIRO_LIB NAMES cairo libcairo REQUIRED)
+        find_path(CAIRO_INC NAMES cairo/cairo.h REQUIRED)
+        target_include_directories(bbrigadier-impl SYSTEM PRIVATE "${CAIRO_INC}")
+        target_link_libraries(bbrigadier-impl PUBLIC "${CAIRO_LIB}" gdi32 msimg32 user32 ole32 shell32 uuid shlwapi)
+    endif()
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(CAIRO REQUIRED IMPORTED_TARGET cairo)
+    pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
+    target_link_libraries(bbrigadier-impl PUBLIC PkgConfig::CAIRO PkgConfig::X11 pthread)
+endif()
+
+# Helper to enforce self-contained static C++/GCC/winpthread runtime on MinGW / Linux
+function(bbrigadier_apply_link_flags tgt)
+    if (MINGW)
+        target_link_options(${tgt} PRIVATE
+            -static
+            -static-libgcc
+            -static-libstdc++
+        )
+        set_target_properties(${tgt} PROPERTIES PREFIX "")
+    elseif (UNIX AND NOT APPLE)
+        target_link_options(${tgt} PRIVATE -static-libstdc++ -static-libgcc)
+    endif()
+endfunction()
+
+# ---- 1. CLAP target ----
+add_library(bbrigadier_clap MODULE "${CMAKE_CURRENT_SOURCE_DIR}/clap_export.cpp")
+target_link_libraries(bbrigadier_clap PRIVATE bbrigadier-impl)
+target_add_clap_configuration(
+    TARGET bbrigadier_clap
+    OUTPUT_NAME "BBrigadier"
+    BUNDLE_IDENTIFIER "org.excitebbd.excitebbd.clap"
+    BUNDLE_VERSION "${PROJECT_VERSION}"
+)
+set_target_properties(bbrigadier_clap PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${ASSET_OUT_DIR}/CLAP"
+    RUNTIME_OUTPUT_DIRECTORY "${ASSET_OUT_DIR}/CLAP"
+)
+bbrigadier_apply_link_flags(bbrigadier_clap)
+
+# ---- 2. VST3 target (via clap-wrapper) ----
+add_library(bbrigadier_vst3 MODULE "${CMAKE_CURRENT_SOURCE_DIR}/clap_export.cpp")
+target_link_libraries(bbrigadier_vst3 PRIVATE bbrigadier-impl)
+target_add_vst3_wrapper(
+    TARGET bbrigadier_vst3
+    OUTPUT_NAME "BBrigadier"
+    BUNDLE_IDENTIFIER "org.excitebbd.excitebbd.vst3"
+    BUNDLE_VERSION "${PROJECT_VERSION}"
+    SUPPORTS_ALL_NOTE_EXPRESSIONS TRUE
+    WINDOWS_FOLDER_VST3 TRUE
+    ASSET_OUTPUT_DIRECTORY "${ASSET_OUT_DIR}/VST3"
+)
+bbrigadier_apply_link_flags(bbrigadier_vst3)
+
+# Copy factory presets into <bundle>/Contents/Resources/Content/Presets (both Linux and Windows VST3 bundles)
+add_custom_command(TARGET bbrigadier_vst3 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources/Content/Presets"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_ROOT}/Content/Presets" "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources/Content/Presets"
+    COMMENT "Copying factory presets into BBrigadier.vst3 bundle Resources"
+)
+
+add_custom_target(bbrigadier_all DEPENDS bbrigadier_clap bbrigadier_vst3)

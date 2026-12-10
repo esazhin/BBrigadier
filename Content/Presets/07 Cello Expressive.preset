@@ -1,0 +1,21 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+name = Cello Expressive
+exshape = 2.13499999
+exnoise = 70
+nrate = 8010.8999
+exlvl = 82
+edly = 0.5
+eatt = 28.7000008
+edec = 1063.40002
+esus = 34
+erel = 350
+rfine = 3
+fb = 102.879997
+hiss = 46
+rdamp = 60
+drive = 12.5
+lrate = 5.30000019
+lpitch = 12
+voices = 1
+glide = 60
+legato = 1

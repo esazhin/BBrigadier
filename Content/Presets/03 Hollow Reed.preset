@@ -1,0 +1,8 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+name = Hollow Reed
+exshape = 3
+esus = 40
+erel = 400
+fb = 81.742569
+pol = 1
+fbcut = 5000

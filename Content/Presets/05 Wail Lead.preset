@@ -1,0 +1,13 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+name = Wail Lead
+exshape = 0
+eatt = 12.75
+esus = 30
+erel = 1500
+fb = 103
+rdamp = 100
+fbcut = 3000
+drive = 50
+voices = 1
+glide = 250
+legato = 1

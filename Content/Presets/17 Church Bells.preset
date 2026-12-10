@@ -1,0 +1,80 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+name = Church Bells
+# CHURCH BELL (matched 2026-12-10 to "Samariter Church Bell II (g)", Wikimedia Commons, CC BY-SA 4.0). A bell's
+# partials, re the strike note S: hum 0.54, prime 0.95, tierce 1.16, nominal 2.0, 3.05, 4.27, 5.6, 7.1; at the strike
+# the UPPER ones lead (nominal / 3.05 / 4.27 within 4 dB, T60 ~4-5 s), prime / tierce / hum ring on far longer.
+# The BBD loops are fundamental-heavy (their harmonics sit 30-60 dB down), so the upper partials are DRY oscillators:
+#   lane A loop (-12 st) = hum + prime, struck by exciter 1 (triangle + noise, 30 ms);
+#   lane A exciter 2 = the owner's metal-on-metal clang (folded sine +19 st +37 ct = the 3.05 partial): its filter
+#     opens for ~15 ms (the clang) and then keeps only the partial itself, which decays over ~4 s;
+#   lane B exciter 1 = the nominal (+12 st +30 ct) with Warp 60 (its 2nd harmonic = the ~4.1 partial), ~4 s;
+#   lane B loop (+2 st +60 ct) = the tierce, fed softly by exciter 2 on its pitch (long).
+# Exciter releases 3 s: a released key keeps ringing like a bell (Rel Damp 0).
+exshape = 1
+exnoise = 40
+edec = 30
+erel = 3000
+exlvl = 100
+x2on = 1
+x2shape = 0
+x2tune = 19
+x2fine = 37
+x2fold = 60
+x2dec = 3000
+x2rel = 3000
+x2lvl = 100
+f2cut = 2000
+f2key = 100
+f2env = 100
+f2dec = 15
+incut = 18000
+rtune = -12
+fb = 99.7
+fbtrack = 60
+stages = 3
+hiss = 0
+rdamp = 0
+fbcut = 20000
+drive = 0
+mix = 25
+analog = 30
+spread = 30
+level = -9
+# lane B
+b_voices = 8
+b_exshape = 0
+b_extune = 12
+b_exfine = 30
+b_exwarp = 60
+b_exfold = 10
+b_eatt = 0.5
+b_edec = 3000
+b_erel = 3000
+b_exlvl = 100
+b_x2on = 1
+b_x2shape = 0
+b_x2tune = 2
+b_x2fine = 60
+b_x2att = 1
+b_x2dec = 6000
+b_x2rel = 3000
+b_x2lvl = 3
+b_incut = 18000
+b_rtune = 2
+b_rfine = 60
+b_fb = 99.7
+b_fbtrack = 60
+b_stages = 3
+b_hiss = 0
+b_rdamp = 0
+b_fbcut = 20000
+b_drive = 0
+b_mix = 25
+b_analog = 30
+b_spread = 30
+b_level = -11
+# reverb
+rvon = 1
+rvsize = 5
+rvdecay = 60
+rvamt = 30

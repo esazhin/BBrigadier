@@ -1,0 +1,317 @@
+# ExciteBBD: working notes for Claude
+
+Exciter / BBD-resonator synth (reference: Morphor ECHON 6). Same pattern as `../Sixteen04`: one engine on the MPC SDK's
+`mpc::Plugin` (`src/ExciteBBD.cpp`), a CLAP wrapper for the desktop (`desktop/clap_entry.cpp`, `EXCITEBBD_DESKTOP`).
+Read README.md for the design.
+NAME (2026-12-09): shown as BBrigadier (CLAP name, PluginInfo / plugin.json name). Code, files and ids stay ExciteBBD /
+org.excitebbd.excitebbd / uid EBBD. On the MPC the name IS the folder ("esazhin - VST - BBrigadier"), native lib
+build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote export takes BBrigadier. Not a git repo yet; SDK + CLAP headers come from `../Sixteen04` (build scripts).
+
+## Rules
+- Parameters are APPEND-ONLY once anything is shared (ids and order). Index 0 gets wiggled by the MPC host.
+- Licence (Eugene 2026-12-08, as Sixteen04): GPL code (Surge sst filters) is allowed on both builds behind a QUALITY
+  ECO / HQ switch; a release with it ships GPL-3.0 binaries (source MIT). The SDK is MIT + clean-room VST2 ABI.
+- `src/bbd.h` is a port of jpcima/bbd-delay-experimental (BSL-1.0): keep LICENSE-bbd.txt alongside.
+- After DSP changes run: `tools/build/render regress` (pass/fail: block-size invariance incl. steals / unison /
+  legato, stage switching without dropouts, no allocation in process(), in-place and null buffers, aliasing at C6, ...),
+  `pitch 2 0`, `pitch 2 1` (exit 1 past 2 ct; optional sample rate: `pitch 2 0 44100`), `stress`, `fltstress`,
+  `unistress` (fail on a runaway: measured at master -24 dB, the soft clip linear, both channels), the same with
+  `tools/build/render_mpc` (the MPC build's DSP: no Surge models, kMaxClock 48), under ASan
+  (`env -u LD_PRELOAD ASAN_OPTIONS=verify_asan_link_order=0 tools/build/render_asan ...`), and `clap_play` for the CLAP
+  layer (`EXTIN=1|side` turns lane A's Ext In up and feeds a saw, `OVERSIZE=1` sends more frames than promised).
+  Threads: `TSAN=1 sh tools/build_tools.sh`, then `tools/build/render_tsan guirace` (no race may be reported).
+  Test renders go to $RENDER_OUT / $TMPDIR / /tmp.
+
+- Eugene's own presets: MorningDAW saves them as `~/.local/share/Morningdew Media/Morningdew MorningDAW/Settings/
+  instruments/BBrigadier/*.mdpreset` (older ones in instruments/ExciteBBD/; JSON; `state.data` = base64 MPCP chunk + 1 byte preset index). Params map by id.
+- Editor: `desktop/editor.h` + `editor_bind.h` (sections). editor.h #undefs Xlib's Bool/None: include it AFTER the engine.
+
+- Engine split: `src/voice.h` (one card: 2 exciters -> BBD loop, tolerances, drift), `src/ExciteBBD.cpp` (params per
+  lane: lane A = v0 ids, lane B = "b_" + id; allocation; modes; presets). see the enum for counts (v0.9: 176 per lane + 50 globals = 402, 403 in CLAP with PRESET). Editor sections hold lane-LOCAL ids; CLAP pages/modules are generated from them.
+- Count param indices from the enum (kLaneParams), don't guess: editor_png `v<id>` asserts on a bad index.
+
+## Learned
+- Gain staging: -6 dB per voice so a 4-note chord fits; BBD hiss must follow the voice (VCA) or released cards never
+  sleep.
+- Feedback as raw loop gain is useless on a knob (decay ~ 1/(1-g)): map the knob to loss per pass, (1-x)^2.
+- Fb loop compensation must be frequency-selective (peak EQ at f0): a flat gain > 1 makes the loop's lowest mode
+  (near DC / a few tens of Hz) grow and the saturator then chokes the real note.
+- Don't compensate the in-loop DC blocker's phase: it moves only the fundamental and detunes the harmonics.
+- Inverted polarity can't reach ~E7+: the BBD filters' own delay is longer than half a period.
+- Stereo spread by voice slot (OB/UB-Xa style) makes one key wander L/R, since the free card depends on ringing
+  tails. SPREAD BY (Key default / Voice, appended lane param); `render panlog <preset> [voice]` prints each note's L/R.
+- Allocation: ASSIGN Rotate/Reset, STEAL Chirp/Clean (5 ms fade, then a cleared chain), KEEP LOW; `render alloc`
+  checks them. tools/build_tools.sh also builds render_asan (it used to be built by hand and went stale).
+- Editor is 1480 x 880; OUTPUT sits in the signal-flow row 2. Rows 0 and 3 are full: new controls go on pages
+  (group / gpage / gtabs), not new cells.
+- v0.3: src/fx.h (shared BBD chorus / delay, per-lane sends). Modulation: fillLane(LaneSet&, plain[]) is the ONE place
+  the panel is built; a card with routings rebuilds its own copy from modulated plain values every 16 samples (ModCtx).
+  Keep new voice randomness on separate generators (rnd_ hash, rng2_): drawing from rng_ changes every patch's noise.
+- Editor pages: Frame::pages {name, lane}; lane pages hold lane-local ids. Pseudo ids kSrcId(src) / kSrcGrid are the
+  map buttons. The test harness allocates the engine on the heap (it outgrew the ASan stack).
+- Tests: `render fx`, `render mod`, `render modbench` besides pitch / stress / alloc. Delay modes (v0.6): `render duck`, `taps [ms]`,
+  `ramp [st...]`, `slap`, `swell`, `dlbench` (CPU per mode); each has a pass / fail line in `regress`.
+- v0.4: per-exciter filters (fp(x, FltParam), after the routing slots: kFlt0 = kModEnd). Anything indexing "after
+  kMod0" must stop at kModEnd. Editor: Section.faders / group+gpage+gtabs (boxes with pages) / rowSpan (BLENDER).
+  `render filter`, `render sends` (wet vs dry per send position).
+- Routing TARGET param range is -1..kMaxLaneParams-1 (it once stopped at kMod0 and silently dropped every target
+  appended after the slots: the filter cutoffs). `render lfocut` guards it; the routing fuzz targets anything canMap().
+- BLEND semantics changed in v0.4: weight = min(1, 2(1-b)) / min(1, 2b) (50 % = both full). Factory presets folded.
+- BBD delay at long times = slow clock (375 ms on 4096 stages: ~11 kHz): its images sang at 9-12 kHz. Fixed with
+  clock-tracking filters (2-pole in, 4-pole out, ~Butterworth at 0.4 x clock Hz). Any BBD run at a slow clock needs
+  them (`render artifacts` prints band energies of the repeats).
+- Chord "beating" on sustained presets is equal temperament: near-coincident harmonics of very pure, long BBD tones
+  (thirds ~2.5-2.8 dB wobble at Analog 0; fifth 0.5 Hz = theory). Not an engine fault.
+- In-loop DC block is 0.5 Hz (was 3 Hz: low fundamentals sat 5-10 ct sharp of their own overtones; `render partials`).
+  Pitch test now mean 0.15 ct.
+- Low close chords (Am 2nd inv E2 A2 C3, `render amchord`): ~21 Hz roughness 2.5 dB vs 1.4 dB for plain saws. Cause:
+  held tones are fundamental-heavy (2nd harmonic ~-13 dB vs a saw's -6). NOT the loop filters (Fb Cut 20k changes
+  nothing): the in-loop tanh limits the level and favours the fundamental; Feedback 90..99 then sound the same while
+  held (`render spec`). EXPERIMENT_AGC in voice.h (kAgcKnee, env AGC=0.15) restores a saw spectrum but only cuts the
+  roughness 2.5 -> 1.9 dB, and loses resonance character. Off by default; undecided.
+- REL DAMP (v0.5) = a T60 after note off, 4 s x 0.01^d (100 % ~40 ms), and it mutes the exciter's feed into the
+  loop at the same rate (a long exciter release used to keep the string ringing). `render reldamp`.
+- v0.5 VCO model (Eugene's ears, E2-A2-B2 test): per-card independent wander + jitter for exciter 1, exciter 2 and the
+  resonator clock (rng3_, scaled by ANALOG), and DETUNE (appended lane param: exciters vs resonator split, side
+  alternating by card). Regular beating between chord notes is what sounds "digital"; plain detuned saws beat too.
+- Aftertouch arrives three ways: MIDI channel pressure (0xD0), polyphonic aftertouch (0xA0, per card: setPressure) and
+  CLAP note expression PRESSURE (clap_entry turns it into 0xA0 / 0xD0). The editor's Mod Wheel / Aftertouch buttons
+  show the live value (EditorHost::srcLevel). `render aftertouch`.
+- FB TRACK, measured (`render fbtrack`, fb 90, -20 dB): 0 % lows ring ~3 s, E6 dies in 40 ms; 100 % evens it out
+  (0.7-1.8 s). Inaudible on held, self-sustaining patches (Bowed BBD): it only shows on plucks across the keyboard.
+- AFTERTOUCH is smoothed per card (PRESSURE RAMP, lane param kAtRamp, default 300 ms to ~95 %, atSm_; the editor bar shows the ramped value): keyboards send pressure a beat after the note and in a burst, which
+  on a wide routing sounded like a second attack.
+- Meters: Voice::takeMeters (exciter 1/2 after their levels, resonator input) -> ExciteBBD::liveMeter(lane, j), ~300 ms
+  fall, the hardest-hit card. Editor: Frame::faderMeters (beside a fader) and Section::meterRight (box edge, BLENDER
+  "IN"). editor_png `n<note>` plays a note so screenshots show them.
+- v0.5 filters: three VoiceFilter per card (voice.h): exciter 1, exciter 2, OUTPUT (after the resonator, its own env).
+  Params: fp(x, FltParam) with x 0/1 = kFlt0 blocks, x 2 = kOutFlt0; MODEL fm(x) = kFModel0 + x (appended); global
+  QUALITY (ECO/HQ). Models = desktop/hq_filter.h (sst-filters, GPL-3.0), only with EXCITEBBD_HQ (CLAP + test tools;
+  the MPC build is CLEAN only). Build flags use -isystem for sst (its own warnings). Filters update every 16 samples
+  in control() (they used to update per host block unless modulated: zippered env sweeps); noteOn sets ctrl_ = 0 so
+  a note's first sample runs a control step. `render outfilter` (levels per model, sweep, CPU), `render fltstress`.
+- Model level trims re-measured at res 0 (DIODE, K35, WARM, SURGE). LADDER costs ~0.8 % of a core per instance
+  (16 voices x 3 filters = +40 %); the others ~0.1-0.15 %.
+- v0.5 UNISON (lane: kUnison Off/Dynamic/2/4/8, kUniDetune, kUniWidth; editor ASSIGN box page UNISON): engine
+  noteOnUnison(); Voice::setUnison(idx, n, ...) fans a stack out (detune / pan, 1/sqrt(n) gain, glides when re-shared).
+  DYNAMIC = voices / held notes each; takes free, then released, then cards from the biggest stacks (KEEP LOW: the
+  bass last). Released notes' cards are not handed back to held notes (no attacks inside a sounding note).
+  `render unison` (stacks as notes arrive), `render unistress` (random playing: a pressed key always sounds).
+  Stack layout = Sixteen04's STACK SPREAD law (Eugene asked for it: pairs open from the middle, the first pair
+  furthest): members pair off L/R (odd: member 1 centred), UNI WIDTH 0..200 % puts the first pair at w (cap 100 %),
+  later pairs at w / (1 + j/(P-1)), all out at 200 %; the first pair is also the most detuned (left flat), inner
+  pairs spaced unevenly (golden-angle offset). Spread around the KEY's place scaled to the room on each side;
+  by-voice spread ignored for stacks. Defaults detune 40 ct (below ~30 it hides in the analog drift; Eugene heard it
+  at 50), width 150 %. `render uniwidth <preset> <width> <detune> [key]`: L/R corr,
+  side/mid, wobble (wobble sums L and R power: hard-panned members do not beat there).
+- v0.5 review fixes (worth remembering): beginBlock must envPan from the card's MODULATED panel (cur_), else routed
+  Level / Pan / env times depended on the host block size (`render regress` checks 16..4096 frames bit-identical);
+  every note-on path must setUnison (mono too); auto stage halving grows back (hysteresis x4); FX idle waits a whole
+  delay time and then clears; CLAP state load resets params to defaults first (older chunks); routing-slot sections
+  are marked Section::slot (titleId alone means "a value in the title"); the filter models are all built at activate
+  (no allocation on a switch); QUALITY survives preset changes; output filter: CLEAN passband compensation + a soft
+  ceiling at 2 (a resonant peak on a harmonic was +23 dB).
+- STEAL dip (Eugene's Cello, Dynamic unison, fb 102.9 %: "an obvious click when voice stealing happens"): a
+  self-oscillating loop is at full level at once, so a card switched to a new key in place had no attack at all. Now a
+  sounding card taken for a new pitch (no glide) dips out (8 ms cosine), switches pitch / pan / detune at the bottom
+  on the same chain (CHIRP) or a cleared one (CLEAN), and rises back (10 ms). Re-shared stack members move at 40 ms
+  (panSlow_). Eugene confirmed: click "pretty much gone". Sample-difference / band-energy click detectors are BLIND here (BBD hiss + a square-ish saturated loop
+  hide a 0.3 step): reason from the mechanism, trace one card (Voice::dbgY_), and let Eugene listen.
+  `render uniwidth <x.mdpreset>` etc. load MorningDAW preset files (usePreset / loadMdPreset).
+- v0.6 globals: CHORUS ON / DELAY ON (off = no input: sends and chorus>delay zeroed, the tail rings out, then idle),
+  OVERLAP (kSplitFade, semitones up from SPLIT KEY; Split mode only): A plays below split+overlap, B from split; on the
+  shared keys LaneSet::keyGain (xfLo/xfN/xfSide, copied into the modulated panel like hq) fades A out / B in, equal
+  power, the key's centre ((k + 0.5) / n: no shared key fully silent). Editor header boxes 96 px (5 boxes).
+  `render regress` checks both.
+- EXT IN (v0.6 law): 0..50 % adds the input (x2 gain law as before, so old presets <= 50 % unchanged), 50..100 % fades
+  exciter 1's oscillator / noise out (100 % = input only; Eugene: there was no way to hear the input alone).
+- CLAP audio inputs: port 0 "Exciter in" (main) + port 1 "Sidechain" (non-main: what hosts offer as an instrument
+  sidechain), summed into EXT IN. `EXTIN=1 | side clap_play ...` feeds a saw on either. MorningDAW (2026-12-08) mixed a
+  track-to-track audio route AROUND the plugin (heard dry, IN meter dead); its clap-scan-cache.txt was stale (v0).
+- v0.6 DELAY MODES (fx.h; globals appended after kSplitFade: kDlDuck, kDlDuckRel, kDlMode, kDlTaps, kDlSpread, kDlRamp,
+  kDlSlap, kDlSwell; editor BBD DELAY box pages ECHO|MODE|VCA). Echo with duck / swell off is bit-identical to before
+  (checked by rendering all presets against a build with the old bbd.h / fx.h). bbd::Line taps: tick() is
+  run<false>() of one template body, tickTaps() run<true>(); never edit one path without the other.
+- DUCK: dB-domain gain computer (linear 1/(1+k env) was -15 dB at 25 % on a loud send and nothing on a quiet one).
+- MULTI-TAP: taps read buckets k stages from the input (imem_ - k), each through its own copy of the output filter;
+  the clock-tracking rc filters run once per output side on the tap mix (same clock = same images). MN3011 runs a
+  3328-stage chain. Mode / pattern changes fade the return 5 ms, then clear the chain (`regress`: mode switch).
+- PITCH RAMP cannot ramp the 4096 main chain: a BBD is a FIFO in clock ticks, so after a ramp reset the buckets hold
+  samples written at the old clock that come out at a wrong pitch for a whole echo time (and the echo time would
+  wander). It is an analog doppler shifter instead (BbdShifter: 2 x 2048-stage lines, sawtooth clocks, sin^2 VCAs) in
+  the loop before the main chain. Linear delay ramp slope r -> ratio e^-r EXACTLY per pass (scratch test: 0.0 ct).
+  Each line's VCA stays shut while its stale buckets flush (tau0 (e^r - 1) / r): flushing after an up-ramp happens at
+  the long end, so up is limited to +7 st per pass; down to -12. A periodic shifter makes a sine into sidebands
+  1 / period apart: measure pitch with the spectral CENTROID (render ramp), not the peak bin or autocorrelation. Span
+  40 ms (period 80..600 ms) trades pitch definition (longer period) against the flam between the two lines.
+- SLAP = 1024-stage chain (4x slower clock than the 4096 at the same time: its tracking filters make it dark), one
+  repeat, fb ignored, ping = opposite side.
+- REVERSE was not built: a BBD cannot run backwards (it needs random-access memory = digital). SWELL is the honest
+  substitute: a VCA on the return, shut by an onset detector and swelling back (square law); the detector reads
+  lookahead TAPS 10 ms before each output (same chain), so the VCA is shut before the front arrives.
+- SEND law (v0.6): dB = 6 - 20 (1 - x)^1.6 (10 % -11, ~53 % unity, 100 % +6 dB). The sqrt law before it put the upper
+  half into 3 dB and topped out with the echoes 4 dB under the dry (`render sends`). No factory preset uses sends.
+- v0.7 WARP / SYNC / FOLD (lane params appended after kUniWidth: kExWarp, kExSync, kExFold, kEx2Warp, kEx2Sync,
+  kEx2Fold; ExcSet warp/sync/fold 0..1; editor EXCITER boxes OSC|WAVE, groups 7 / 8). MorphOsc::process(morph) is the
+  untouched original; process(morph, w, s, f) calls it while all three are 0 (all presets bit-identical: checked by
+  rendering every preset against the old build, and `regress` compares with a verbatim copy, OldMorphOsc). Any
+  amount > 0: 4x path = stateless slave phase r * master (sync = restart for free), naive wave -> folder -> 2-point
+  polyBLEPs of the FOLDED jumps (wraps, square edge at the warp point, sync restarts) -> Hb19 + Hb47 half-band
+  decimators. Its phase leads by kLatency (13.25 samples x inc) so both paths line up (-111 dB on a sine): kept 100 ms
+  after 0, then a 5 ms crossfade. `render wave` measures, `render wavebench` CPU.
+- Gotchas found: `d2.process(d1.process(a), d1.process(b))` - argument order is unspecified (GCC: right to left), the
+  half-band stages ran on swapped pairs (-28 dB of aliasing). Folding a BLEP'd step aliases badly (the in-between
+  samples run through the folder's turns): fold the naive wave, BLEP the folded jump. At 4x, two band limits are needed
+  at the top (C6+ with sync): warp's squeezed half >= 3 sub-samples, fold gain capped so the folder turns <= 0.25
+  cycle per sub-sample. Worst measured aliasing then -39 dBFS (C7, sine, all 100 %), i.e. the original saw's own.
+- An exciter whose envelope is silent (idle, or sustain 0 held: every pluck) skips its oscillator (MorphOsc::skip moves
+  the phase as process would; bit-identical). The 4x path costs ~0.26 % of a core per oscillator (all 32 busy: +11 %),
+  nothing on plucks once their exciter envelope has closed.
+- FB TRACK law (v0.7): the knob blends each note's decay RATE geometrically, r0^(1-t) r1^t (0 % raw loop, 100 % like
+  C3; both ends unchanged). The flat feedback never exceeds the knob's gain (a first try that did made E6 ring forever:
+  the loop's lowest mode): the peak EQ at f0 gives back the rest. 50 %: E5 0.36 s, E6 0.14 s (was 0.20 / 0.04).
+- Editor Frame::activeIn {control, selector, value mask}: a global control dims unless its selector is in one of those
+  values (the delay MODE's own settings; Slap rests Sync / Time / Div / Fb / Tone).
+- OUTPUT AMP envelope (v0.7, lane kAmpOn..kAmpVel, LaneSet::amp): a DADSR VCA on the finished voice after the
+  resonator (the exciter envelopes only set how long the loop is FED: Eugene's kalimba sustained while held). Off by
+  default; runs always, applied when on; with it on a card sleeps once it has closed after note off. OUTPUT tabs in
+  signal-flow order ENV | AMP | FILTER | MORE | MIX (kOrder in editor_bind out()); the on switch is on MIX.
+- DEEP REVIEW (CODE_REVIEW.md, 2026-12-08), what came of it:
+  * CPU: gprof says the BBD tick loop is ~80 % of an instance, control() ~1.5 % (the review's transcendental counts
+    are real but small). bbd.h now: shared read-only Tables per (sample rate, filter pair) (Tables::get, cached, never
+    freed), CONJUGATE-REDUCED filters (1 real + 2 complex terms, real parts only), a guard row (no clamps), write /
+    read ticks in pairs. Bit-identical at 16 bits on every factory preset; 16-voice C4 chord 46.5 -> 24.5 %, BBD Pad
+    30.6 -> 16.5 % of a 5950X core; an instance ~2 MB -> ~0.45 MB. BBD_REAL (default double) switches the running
+    filters to float: -66..-87 dB from double, no faster on x86 - for ARM, decide once measured on an MPC.
+  * The SDK's own rule of thumb is x15-25 desktop -> A17 (MPC Live / One / X): 16 voices of BBD Pad still do NOT fit
+    there. MPC defaults will need fewer voices / stages (a decision for Eugene with device numbers).
+  * readLane only rebuilds a lane's panel when a value moved; beginBlock only marks the card (panDirty_): envPan runs at
+    the card's next control step. A steal's dip holds the old place until its bottom. Stolen / re-shared / legato
+    cards used to keep the old note's pan and gain until the next host block (block-size dependent).
+  * bbd::Line::resizeKeep resamples the chain on automatic stage switches (it cut the ring, then read zeroed buckets:
+    a dropout on a bend back down). Regrowth at 80 % of kMaxClock (was 50 %: on the MPC a bent note never got its
+    length back).
+  * The editor's live values are relaxed atomics published at the end of process() (ExciteBBD::Live); TSan was
+    reporting races. CLAP process chunks to the activate size instead of allocating; version 0.7.0.
+  * Verified NOT problems: index 0 (kExcShape) - the MPC restores its value (SDK dsp-cookbook #9); the float 0.5 Hz DC
+    blocker cannot limit-cycle (1 - r = 3e-5 >> float eps); the two `chord` handlers in render.cpp are different
+    commands (with / without notes).
+  * Open: state load resets params on the main thread while audio runs (a brief mixed patch); the file split
+    (review section 3: Eugene OK'd it - wait until the parallel SKIN work in ExciteBBD.cpp / desktop/ is finished).
+- ATTACK LAW (v0.8, Eugene OK 2026-12-08): DADSR attack reaches 1.0 AT the time shown (rate ln(1.3/0.3) per time; it
+  used the decay law and got there at 31.9 %). The extra state is "EBX" + version (1); a state without it is older and
+  ExciteBBD::endStateLoad() multiplies its 12 attack params by kOldAttack (0.3188): old projects / .mdpresets sound the
+  same (checked -80 dB on Eugene's Cello). Wrappers call beginStateLoad() / endStateLoad() around internalLoadState
+  (CLAP stLoad, render's loadMdPreset). Attack ranges now 0.03 .. 5000 ms; factory values and defaults converted.
+- DADSR RETRIGGER (2026-12-09): an envelope retriggered while it still has a level (mono / legato-off note into a
+  ringing one) attacks no faster than kRetrigMs (3 ms); from silence exactly as set. Eugene's Wail (Amp Env on, attack
+  0.16 ms) clicked on every re-played note: the amp VCA stepped back up on a ringing loop (217 x the hiss in > 8 kHz).
+  A sound that drops to silence exactly at C3 = an L-R (one channel inverted) monitoring chain: Spread By Key centres C3.
+- MPC BUILD (2026-12-08): plugin.json at the project root (uid EBBD, numInputs 2, version 0.8.0); from ../Sixteen04/sdk:
+  `python3 tools/build.py "<ExciteBBD path>"` -> build/esazhin - VST - ExciteBBD (arm32 + arm64, -std=c++17: keep src
+  C++17), then `.sdk-tools/host_sim "<ExciteBBD>/build/native/excitebbd.so" test --seconds 4 --notes 48,52,55,60
+  --block 32|128|512` (all PASS, no WARN). The MPC screen is the SDK's generated default (24 tabs) until a skin exists.
+  CPU on the device: src/cpu_log.h (MPC build only) writes excitebbd-cpu.txt in the plugin folder every 5 s (preset,
+  cards, avg / peak % of the block); fetch with `mpc_remote.py <ip> export ExciteBBD --out <dir>`.
+  Deploy exactly as Sixteen04 (its CLAUDE.md): Live III 192.168.50.158, --drive 1 (nvme), `update`/`add` then ONE
+  `restart`, ONLY with Eugene's yes for that install, remind him to save his project first.
+  Browser image: skins/browser_images/soundsmode.png (270 x 110, confirmed 2026-12-09). MEASURED on the Live III
+  (2026-12-09, excitebbd-cpu.txt): Cello 8 cards avg 13.9 % / peak 20.3 % of the block (~1.7 % per card); 16 voices
+  fit, no MPC voice / stage cuts needed. Eugene: Sixteen04 + 2 ExciteBBD tracks = 16 % on the MPC meter.
+- FACTORY PRESETS ARE FILES (2026-12-09): Content/Presets/NN Name.preset ("id = value", plain values, only non-defaults;
+  src/preset_file.h), read in the constructor, no rebuild: reload the plugin. Found at <plugin folder>/Content/Presets
+  (MPC: build.py copies Content/; render / clap_play find the project's via plugin.json), else $BBRIGADIER_PRESETS, else
+  ~/.local/share/BBrigadier/Presets (a symlink to the project's folder: the installed CLAP in ~/.clap uses it). No files
+  = one "Init". Eugene's MorningDAW presets -> files: `render mdpreset <in.mdpreset> <out.preset> [name]` (reads back
+  and prints the worst difference). The move was bit-identical on all 12 presets.
+- AMP AMOUNT (v0.9, Eugene 2026-12-09): lane kAmpAmt ("aamt", appended) 0 = transparent .. 100 = the full AMP VCA
+  (y *= 1 - a + a * env * vel; a = 1 is bit-identical to the old switch). kAmpOn leaves the screen but stays a param:
+  fillLane treats On as 100 %, endStateLoad moves On -> Amount 100 / On 0 (Eugene's Wail converts). A card sleeps on a
+  closed AMP only at 100 %. Velocity (avel) leaves the screen too (Eugene: no use for it here).
+- CAULDRON (v0.9, src/cauldron.h; Eugene's "boiler" idea, named by him): shared granular FX. Lane send kSendCa,
+  globals kCaFlame..kCaOn, kChToCa, kDlToCa, kCaSize/Rate/Soft, kCaHMode..kCaColour. Order chorus -> delay -> cauldron;
+  DELAY>CAULDRON renders the delay wet into fxL_ first (only when > 0: else bit-identical).
+  REBUILT 2026-12-09 (Eugene "not impressed" by the first, BBD-tap version: 12 taps + 3 big lines, Poisson timing, no
+  per-grain pitch, everything dark / gritty). Now: 1) GRAINS the Grainology / Mini-Grain way (MIT, rewritten in float):
+  the pot = a digital recording buffer (DEPTH), up to 48 grains with their own speed (linear interp; pitch, sometimes
+  backwards), steady stream + jitter growing with FLAME, log-normal sizes, big bubbles pitched down (PITCH), output /
+  sqrt(overlap). A grain never reads past the writer or wraps into new samples. 2) BBD COLOUR: the mix through a
+  1024-stage chain per side (8..60 ms: more = darker) with clock-tracking filters. 3) HARMONY (Seabee Harmochorus idea,
+  Eugene's modes Still / Drip / Stream / Bucket / Steam / Waterfall / Tide / Geyser): three fx.h BbdShifter voices,
+  VOICE 1/2/3 semitones -12..+7 (one BBD ramp pass), L / R / centre, MOTION Hz for the moving modes, Bucket / Geyser
+  react to big bubbles. CPU (desktop): grains 0.3 %, colour 0.5 %, harmony 2 %.
+  FLAME scales INTENSITY (x200^(f-.5)) and BUBBLE SIZE (x6^(f-.5)) from their knob values. SOFTNESS (Eugene: 0 clicky,
+  50 % no clicks, 100 % swells): rise = soft x 50 % of the bubble, at least 1.5 + soft x 8.5 ms, bubbles x (1 + soft^2).
+  LESSON (first version): any BBD at a slow clock needs clock-tracking filters, or its staircase clicks; measure clicks
+  with a 3rd difference of the WET (render minus a send-0 render) - softness not moving it pointed at the BBD.
+- CAULDRON = AN INSERT (2026-12-09, Eugene): lane kSendCa is now CAULDRON MIX (linear, 0 dry .. 100 % only the
+  cauldron; name "Cauldron Mix", id still "sendca"). Order: lanes -> cauldron -> chorus -> delay. Its output: RETURN
+  into the mix + its own sends CAULDRON>CHORUS / >DELAY (globals kCaToCh, kCaToDl). CHORUS>CAULDRON / DELAY>CAULDRON
+  come back ONE CHUNK LATE (prevCh/prevDl buffers) and the cauldron input is soft-clipped then: a loop that cannot
+  run away (all routes 100 %, chorus fb 90, delay fb 105: -16..-24 dB, bounded). Lane FX sends take the DRY part.
+  Mix is EQUAL POWER (cos / sin; 0 and 100 exact) and the cauldron is LEVEL-MATCHED to its input (power follower
+  ~300 ms, x0.25..16, holds while the input is silent / lid closed); Return default 100 %. Measured vs dry (Bowed
+  BBD chord): Flame 100 +0.1 dB, 50 -2.1, 20 -7.3 (sparse bubbles = gaps). Voice semitones show "0 st" (was "-0").
+  Eugene's best sound so far: the cauldron as THE sound - lid closed, Tide, softness 100, motion 0.08 Hz, flame 100,
+  lane A full, lots of delay into it.
+- EXCITER 1 GRAIN (v0.9 TEST, Eugene 2026-12-09: the Cauldron as an effect sounded "noise, not musical"; try the
+  Grainology method AS AN EXCITER): lane kGrMix..kGrFreeze (appended after kSendCa), voice.h GrainSet + Voice::grain():
+  per card a ~0.7 s buffer of exciter 1 AFTER its envelope and filter, 16 Hann grains (steady stream + 30 % jitter,
+  linear interp, random pitch +-, position + scan + spread, / sqrt(overlap)) replacing / blending exciter 1 before
+  the BLENDER and resonator. FREEZE: the capture ends when the buffer is full or exciter 1's envelope goes silent (a
+  pluck = its strike), then grains roam it while the key is held (a pluck sustains: -28 dB held vs dry dead by 0.5 s);
+  the plain exciter plays until the first grain (the strike stays). 300 ms fade after note off. Editor: EXCITER 1 tab
+  GRAIN (6 cells: Mix, Size, Density, Spread, Pitch, Freeze; Position / Scan automation only, Eugene 2026-12-10) - editor_bind.h edited
+  by Claude with Eugene's OK (the skin agent's file).
+- GRAIN ON EXCITER 2 (2026-12-10): voice.h struct Granulator (one per exciter per card, Voice::gran_[2]; exciter 1
+  keeps its old seed: presets unchanged), LaneSet::gr[2], lane params kGr2Mix..kGr2Freeze ("gr2mix".."gr2frz",
+  appended, 8 after kGrMix). EXCITER 2 has a GRAIN tab too. Cell labels inside an EXCITER box drop "Grain " /
+  "Grain 2 " (editor.h label code: the tab says it). Memory: 2 x ~128 KB buffer per card at 48 kHz.
+- MASTER REVERB (v0.9, src/master_reverb.h): globals kRvOn..kRvAmt (after kDlToCa), on the whole mix before MASTER.
+  Engines CLOUD (CloudSeedCore, MIT, external/ - LOCAL PATCHES in external/VENDORED.md: smaller buffers, no
+  allocation in UpdateLines), PLATE (Surge Reverb 2), HALL (Surge Reverb 1). SIZE Spoon..Silo = kRooms table (line ms,
+  decay, diffusion, pre-delay, mod rate, brightness, line count); DECAY x0.25..x4, TONE +-2 oct, PRE adds ms. Size /
+  engine change = 25 ms fade out, apply, 60 ms in; CloudSeed is never cleared on the audio thread (~26 MB memset).
+  Trims to CLOUD: Plate x1.7, Hall x0.4 (wet energy). CPU (desktop): Cloud 1 % (Spoon, 4 lines) .. 4.8 % (Silo, 12),
+  Surge ~0.2 %. Off by default (factory presets bit-identical). Cloud falls back to Plate above 96 kHz.
+- MPC BUILD NOW C++20 + third-party includes: plugin.json "cxxStd" / "includeDirs" (keys added to ../Sixteen04/sdk
+  tools/build.py 2026-12-09, -isystem). Surge on ARM goes through external/simde; fmt header-only (external/fmt,
+  FMT_HEADER_ONLY). Desktop scripts add -isystem sst-effects + external/CloudSeedCore. The old "MPC = C++17, CLEAN
+  only" rule is lifted for the reverb (Eugene: the MPC build ships GPL anyway).
+- ENVELOPE DELAY FIRST-NOTE FIX (2026-12-10): Voice::noteOn() now calls setEnvTimes(s) (extracted from envPan()) BEFORE
+  env_[0..1].gateOn(), flt_[0..2].gateOn(), and ampEnv_.gateOn(), so DADSR::dly_ is populated before the first note
+  picks Delay vs Attack (fixes 22 ms strum offset skipped on fresh cards, and 0.5 ms edly on Cello presets 06/07; all
+  dly=0 factory presets remain bit-identical, block-size invariance stays 0). Covered in `render regress`.
+- XY MORPH + MASTER FX SPLIT + < DICE > RANDOMIZER + STEAMWORKS FX PIPES (2026-12-10):
+  - Globals kXyX ("xyx", "XY X") and kXyY ("xyy", "XY Y") appended after kCaToDl (0..100 %, default 50/50 = exact 1.0
+    unity gain via excite::xyWeight(), presets bit-identical). X equal-power crossfades lane A <-> B outputs BEFORE
+    Cauldron/Chorus/Delay sends (8 ms per-sample smoother, snapped on reset/first block); Y multiplies exciter 1 <-> 2
+    blend weights in Voice::sample() (10 ms smoother, snapped on fresh noteOn). Covered in `render regress`.
+  - Desktop editor splits FX into LANE FX (page 1) and MASTER (page 2: REVERB + Kind::XYPad), shifting MOD to page 3
+    (all `page() == 2` MOD checks updated to `page() == 3`). Steamworks FX pipes (editor.h drawFrontPipesStaticSp)
+    match Digital drawFxRouting(): furnace-orange Cauldron insert, hammered copper lane sends, teal verdigris Cauldron
+    sends rising into Delay & Chorus from below, and ringed aqua-glass late returns into Cauldron Ports 3 & 4.
+  - Header `< DICE >` randomizer rolls full-range values + ~50%-active mod matrix slots (using canMap() targets), keeps
+    a 32-step roll history (`<` back, `>` new roll), writes via EditorHost::gesture/setNorm, and excludes Master,
+    Quality, Skin, Split Key, Overlap, Voices, Ext In, plus hidden legacy kAmpOn/kBlend. `render randomroll 200` checks
+    200 full-range rolls (worst pre-clip peak 2.701, worst clipped 1.0000, 0 NaNs/Infs/runaways).
+  - MPC skin regenerated (31 tabs <= 32 cap, 0 errors/warnings in `validate.py --strict`, PASS in `host_sim` 32/128/512):
+    adds A/B GRAIN (F1), updates A/B OUT (`Cauldron Mix`), updates CAULDRON + adds CA HARM & MASTER (F6) with a
+    touch-playable native MPC `XYPad` widget (`xy_puck.png`) alongside Q-Links for XY X/Y and Master Reverb.
+- Known, not fixed: X11 BadWindow if a host destroys the parent before gui.destroy (Xlib's default handler would exit
+  the host; a process-wide XSetErrorHandler would override the host's own); CLAP NOTE_CHOKE releases instead of cuts.
+- VST3 + WINDOWS PORT (2026-12-10, clap-wrapper 0.18.0 + vst3sdk 3.8.1, both MIT in external/):
+  * `desktop/CMakeLists.txt` builds Linux (`sh desktop/build_vst3.sh [install]`) and Windows x86_64
+    (`sh desktop/build_win.sh [dist]` -> `dist/bbrigadier-0.9.0-win64.zip`) CLAP + VST3 bundles from the single
+    `desktop/clap_entry.cpp` (compiled into `bbrigadier-impl` with `EXCITEBBD_NO_CLAP_EXPORT=1` + thin
+    `desktop/clap_export.cpp`; `sh desktop/build.sh` still works unchanged). `SUPPORTS_ALL_NOTE_EXPRESSIONS TRUE`
+    + `CLAP_PLUGIN_AS_VST3` forward VST3 note pressure to `CLAP_EVENT_NOTE_EXPRESSION`.
+  * Local patch in `external/clap-wrapper/src/wrapasvst3.h` (`iid` -> `_iid` in `DEFINE_INTERFACES` for vst3sdk 3.8.1).
+  * Windows editor: `ebui::Win32Window` in `desktop/editor.h` runs on the host GUI thread (`WM_TIMER` + `WM_PAINT`,
+    zero-flicker 32-bit DIBSection + Cairo, HiDPI `guiScale`), statically linked against `desktop/build-win-deps`
+    (zlib + libpng + pixman + cairo 1.18.2 with Win32 GDI fonts, built by `desktop/build_win_cairo.sh` in a spaceless
+    stage dir because `Claude projects` has a space that breaks pkg-config). Zero non-Windows DLL imports (UCRT +
+    GDI32/USER32/KERNEL32/SHELL32/ole32 only; `-static -static-libgcc -static-libstdc++` without trailing `-Wl,-Bdynamic`).
+  * `src/preset_file.h` uses `FindFirstFileA` on `_WIN32` and searches `../Resources/Content/Presets` (VST3 bundles) +
+    `%APPDATA%/BBrigadier/Presets`. `src/master_reverb.h` guards `strcpy_s` with `!defined(_WIN32)` (MinGW declares it).
+  * Note: `/home/eugene/.local/bin/cmake` is a broken pip shim; scripts prefer `/usr/bin/cmake`.

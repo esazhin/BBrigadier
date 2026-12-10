@@ -1,0 +1,6 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+name = Clock Chirp
+exnoise = 40
+edec = 120
+fb = 78.9181442
+epitch = 12

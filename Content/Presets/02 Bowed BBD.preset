@@ -1,0 +1,12 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+name = Bowed BBD
+exnoise = 70
+eatt = 57.4000015
+esus = 60
+erel = 900
+incut = 2500
+fb = 89.459053
+fbcut = 4000
+lrate = 5.19999981
+lpitch = 6
+detune = 12

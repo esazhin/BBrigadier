@@ -1,0 +1,45 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+name = Electric Bass
+# ELECTRIC BASS (matched 2026-12-10 to FreePats "Finger Bass YR", Yamaha RBX DI, CC0, E1..D#2). A finger bass is at
+# full level at once and loses only ~5 dB in 3 s; its 2nd / 3rd harmonics are as strong as the fundamental, little
+# above h4. Here: exciter 1 sustains (Decay 4 s to Sustain 25 %, played dry at 60 %), a low key-tracked filter with a
+# short envelope (the finger's snap), the loop (Fb 93) gives the body; the OUTPUT filter is a fixed band-pass at
+# 180 Hz: it thins the fundamental of the low strings so h2 / h3 come forward, as on a real bass.
+# lane A
+exshape = 2
+exnoise = 10
+edec = 4000
+evel = 70
+f1cut = 300
+f1key = 60
+f1vel = 50
+incut = 5000
+fb = 93
+fbtrack = 25
+stages = 3
+hiss = 2
+rdamp = 85
+fbcut = 20000
+drive = 10
+ofcut = 180
+ofenv = 20
+ofkey = 0
+ofdec = 400
+ofsus = 30
+level = -4
+analog = 20
+spread = 10
+voices = 4
+exlvl = 30
+m1src = 6
+m1dst = 40
+m1dep = -60
+mix = 40
+eatt = 0.5
+esus = 25
+erel = 80
+f1env = 60
+f1dec = 60
+ofmode = 50
+# globals
+master = 6
