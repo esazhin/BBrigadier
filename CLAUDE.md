@@ -315,3 +315,11 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   * `src/preset_file.h` uses `FindFirstFileA` on `_WIN32` and searches `../Resources/Content/Presets` (VST3 bundles) +
     `%APPDATA%/BBrigadier/Presets`. `src/master_reverb.h` guards `strcpy_s` with `!defined(_WIN32)` (MinGW declares it).
   * Note: `/home/eugene/.local/bin/cmake` is a broken pip shim; scripts prefer `/usr/bin/cmake`.
+- BBD RESONATOR HIGH-NOTE INFINITE RESONANCE FIX (2026-12-10, Eugene report on MPC `Hollow Reed` B4..G7):
+  * In `Voice::control()` (`src/voice.h`), when the BBD bucket chain clamps at its 4-sample floor or `kMaxClock` ceiling
+    (`pol = -` starts around MIDI 94, or `B4` with `resTune > 0`), the loop's real resonant pitch drops below `f0`,
+    while `eqFb_` (Q=1 peak boost) was still computed at the unreachable `f0` — over-boosting the real lower mode past
+    unity (`|H| = 1.014..1.051`) and defeating `REL DAMP`.
+  * Fix: once `clamped` is true, drop `eqFb_` to flat identity (`0 dB`, loop magnitude strictly `<= 1` everywhere) and
+    compute `REL DAMP` against `actualChain + rest`. Unclamped notes (including all factory presets, `pitch 2 0/1`, and
+    intentional `fb >= 100%` self-oscillation) stay 100% bit-identical; verified 0/4480 stuck cases + covered in `regress`.

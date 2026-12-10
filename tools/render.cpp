@@ -2257,6 +2257,59 @@ int main(int argc, char** argv)
             check(aAt0 > 0.05 && aAt100 < 1e-6 && bAt0 < 1e-6 && bAt100 > 0.05 && e1At100 < 1e-6 && e2At0 < 1e-6 && e2At100 > 0.05,
                   "XY morph: X crossfades lanes, Y crossfades exciters", b);
         }
+        // RESONATOR HIGH-NOTE STABILITY (Hollow Reed bugfix: clamped BBD chain & FB TRACK peak-EQ shoulder overshoot)
+        {
+            auto tailAt = [&](float sr, float fb, float fbCut, float relDamp, float resTune, int pol, int note, float waitSec, float* heldOut = nullptr) {
+                Host h(sr);
+                h.e.setProgram(findProgram(h.e, "Hollow Reed")); h.e.reset();
+                if (fb >= 0.0f)      h.e.set(E::kFeedback, fb);
+                if (fbCut >= 0.0f)   h.e.set(E::kFbCut, fbCut);
+                if (relDamp >= 0.0f) h.e.set(E::kRelDamp, relDamp);
+                if (resTune > -99.0f) h.e.set(E::kResTune, resTune);
+                if (pol >= 0)        h.e.set(E::kPolarity, (float)pol);
+                std::vector<float> L, R;
+                h.run(L, R, (int)(0.35 * sr), { mpc::MidiEvent::noteOn(0, note, 110, 0) });
+                if (heldOut)
+                {
+                    std::vector<float> hL, hR;
+                    h.run(hL, hR, (int)(1.5 * sr));
+                    float hp = 0.0f;
+                    for (size_t i = hL.size() / 2; i < hL.size(); ++i)
+                        hp = std::max({ hp, std::fabs(hL[i]), std::fabs(hR[i]) });
+                    *heldOut = hp;
+                }
+                L.clear(); R.clear();
+                h.run(L, R, (int)(waitSec * sr), { mpc::MidiEvent::noteOff(0, note, 0) });
+                std::vector<float> tL, tR;
+                h.run(tL, tR, (int)(0.4 * sr));
+                float pk = 0.0f;
+                for (size_t i = 0; i < tL.size(); ++i)
+                    pk = std::max({ pk, std::fabs(tL[i]), std::fabs(tR[i]) });
+                return pk;
+            };
+            float worst = 0.0f;
+            bool decaying = true;
+            for (float sr : { 44100.0f, 48000.0f })
+            {
+                // Stock Hollow Reed on clamped high notes (MIDI 94..103 = A#6..G7 in C4=60)
+                for (int n : { 94, 98, 103 }) worst = std::max(worst, tailAt(sr, -1, -1, -1, -100, -1, n, 3.0f));
+                // resTune +24 brings the clamped zone down to B4..G5
+                for (int n : { 71, 75, 79 })  worst = std::max(worst, tailAt(sr, -1, -1, -1, 24.0f, -1, n, 3.0f));
+                // High feedback + low fbCut + REL DAMP 30% across B4..C7
+                for (int n : { 71, 84, 96 })  worst = std::max(worst, tailAt(sr, 99.5f, 1500.0f, 30.0f, 0.0f, 1, n, 3.0f));
+                // Polarity + clamped top notes
+                for (int n : { 107, 108 })    worst = std::max(worst, tailAt(sr, -1, -1, -1, 0.0f, 0, n, 3.0f));
+                // REL DAMP 0% + fb 99.5%: strictly decays (never stuck) even on clamped MIDI 96
+                const float pk3 = tailAt(sr, 99.5f, 1500.0f, 0.0f, 0.0f, 1, 96, 2.5f);
+                const float pk6 = tailAt(sr, 99.5f, 1500.0f, 0.0f, 0.0f, 1, 96, 5.5f);
+                if (pk6 > 0.002f && pk6 >= 0.7f * pk3) decaying = false;
+            }
+            float heldSelf = 0.0f;
+            const float relSelf = tailAt(44100.0f, 105.0f, -1, 30.0f, 0.0f, 1, 60, 3.0f, &heldSelf);
+            std::snprintf(b, sizeof b, "worst high-note tail %.2g, self-osc held %.3f -> rel %.2g", worst, heldSelf, relSelf);
+            check(worst < 0.005f && decaying && heldSelf > 0.05f && relSelf < 0.002f,
+                  "resonator: no stuck high-note resonance, self-osc still works and decays on release", b);
+        }
         }
         std::printf("%d failures\n", fails);
         return fails ? 1 : 0;

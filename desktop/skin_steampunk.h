@@ -2308,23 +2308,23 @@ inline void drawCauldronVessel(cairo_t* cr, double rx, double ry, double rw, dou
     const double ox = rx + (rw - cw) * 0.5;
     const double oy = ry + (rh - ch) * 0.5 + 4.0;
     const double cx = ox + 115.0;
-    const double cy = oy + 118.0;       // exact center of spherical glass belly (matches 230,236 in 2x generator)
-    const double brx = 73.0, bry = 67.0;
+    const double cy = oy + 124.5;       // exact center of photorealistic borosilicate glass belly
+    const double brx = 65.5, bry = 58.5;
     const double fl = enabled ? std::clamp(flame, 0.0, 1.0) : 0.0;
     const double lv = enabled ? std::clamp(audioLv, 0.0, 1.0) : 0.0;
     const double t  = animated ? phase : 0.65;
 
-    // 1. Cast ground shadow underneath legs & brazier
+    // 1. Cast ground shadow underneath cast-bronze legs & hearth
     cairo_save(cr);
-    cairo_translate(cr, cx, oy + 220.0);
-    cairo_scale(cr, 1.0, 0.24);
-    cairo_arc(cr, 0, 0, 88.0, 0, 2 * M_PI);
-    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.52);
+    cairo_translate(cr, cx, oy + 232.0);
+    cairo_scale(cr, 1.0, 0.22);
+    cairo_arc(cr, 0, 0, 76.0, 0, 2 * M_PI);
+    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.56);
     cairo_fill(cr);
     cairo_restore(cr);
 
-    // 2. Hearth fire glow & dancing furnace flame tongues inside the brazier beneath the rounded glass bottom!
-    const double fireBaseY = oy + 202.0;
+    // 2. Hearth fire glow & dancing furnace flame tongues inside the arched cast-bronze hearth beneath the glass bottom!
+    const double fireBaseY = oy + 223.0;
     if (enabled)
     {
         // Warm amber hearth radiance illuminating the copper legs & underside of the glass pot
@@ -2497,32 +2497,32 @@ inline void drawCauldronVessel(cairo_t* cr, double rx, double ry, double rw, dou
         drawImg(cr, A.cauldron_cage, ox, oy, cw, ch, enabled ? 1.0 : 0.68);
     }
 
-    // 6. Hinged Domed Riveted Bronze Lid (clamps flush shut when Lid = On; hinged open on top-right when Off!)
+    // 6. Hinged Domed Riveted Antique-Brass Lid (clamps flush shut when Lid/Freeze = On; hinged open on top-right when Off!)
     if (A.cauldron_lid)
     {
         if (lidOn)
         {
-            // Clamped flush onto the top bronze collar
-            drawImg(cr, A.cauldron_lid, ox, oy - 10.0, 230.0, 100.0, enabled ? 1.0 : 0.72);
+            // Clamped flush onto the bolted top brass collar (bottom flange at y=90 inside 230x100 -> oy + 46!)
+            drawImg(cr, A.cauldron_lid, ox, oy - 44.0, 230.0, 100.0, enabled ? 1.0 : 0.72);
             // Subtle frozen cyan pressure glow leaking faintly at lid seam
             if (enabled)
             {
-                cairo_set_source_rgba(cr, 0.52, 0.96, 1.00, 0.40 + 0.25 * lv);
-                cairo_set_line_width(cr, 2.0);
-                cairo_move_to(cr, cx - 54.0, oy + 46.0);
-                cairo_line_to(cr, cx + 54.0, oy + 46.0);
+                cairo_set_source_rgba(cr, 0.52, 0.96, 1.00, 0.36 + 0.25 * lv);
+                cairo_set_line_width(cr, 1.8);
+                cairo_move_to(cr, cx - 48.0, oy + 45.0);
+                cairo_line_to(cr, cx + 48.0, oy + 45.0);
                 cairo_stroke(cr);
             }
         }
         else
         {
-            // Tilted cleanly open on the upper-right hinge so the open pot mouth & rising bubbles show!
-            drawImgRot(cr, A.cauldron_lid, ox + 178.0, oy + 32.0, 206.0, 90.0, 0.58, enabled ? 0.96 : 0.68);
+            // Tilted cleanly open off the upper-right collar hinge so the open bolted mouth & rising steam/bubbles show!
+            drawImgRot(cr, A.cauldron_lid, ox + 172.0, oy + 18.0, 224.0, 97.0, 0.68, enabled ? 0.98 : 0.70);
         }
     }
 
-    // 7. Bolted 4-Port Cast-Bronze Inlet Manifold mounted on the left shoulder of the Cauldron!
-    const double mx = ox + 12.0, my = oy + 62.0, mw = 20.0, mh = 114.0;
+    // 7. Bolted 4-Port Cast-Bronze Inlet Manifold mounted snugly on the left shoulder of the Cauldron!
+    const double mx = ox + 26.0, my = oy + 62.0, mw = 20.0, mh = 114.0;
     rrect(cr, mx - 2.0, my - 2.0, mw + 4.0, mh + 4.0, 4.0);
     cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.45); cairo_fill(cr);
     rrect(cr, mx, my, mw, mh, 3.5);
@@ -2537,7 +2537,7 @@ inline void drawCauldronVessel(cairo_t* cr, double rx, double ry, double rw, dou
     }
 
     // Engraved "CAULDRON" nameplate plaque tucked neatly along bottom edge
-    const double plW = 88.0, plH = 16.0, plX = cx - plW * 0.5, plY = oy + ch - 12.0;
+    const double plW = 88.0, plH = 16.0, plX = cx - plW * 0.5, plY = oy + ch - 11.0;
     rrect(cr, plX, plY, plW, plH, 3.0);
     cairo_set_source_rgba(cr, 0.09, 0.06, 0.04, 0.92); cairo_fill_preserve(cr);
     cairo_pattern_t* pb = brassV(plX, plY, plH, 0.90);

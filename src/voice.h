@@ -1059,10 +1059,23 @@ private:
         if (jump) clockNow_ = clockTarget;
         clockStep_ = (clockTarget - clockNow_) / 16.0;
 
+        // When the bucket chain hits its floor (4 samples) or the clock ceiling (kMaxClock), the loop's actual period
+        // is longer than 1/f0 and its real resonant mode sits below f0. Pointing the FB TRACK peak EQ at the
+        // unreachable f0 over-boosts that lower mode past unity (infinite self-oscillation that defeats REL DAMP).
+        // Past that ceiling, drop the EQ boost to 0 dB (loop magnitude <= 1 everywhere) and match REL DAMP to the
+        // actual loop period; unclamped notes are completely untouched.
+        const bool clamped = (period - rest < 4.0 / sr_) || (2.0 * stagesNow_ / (chain * sr_) > kMaxClock);
+        double eqPeriod = period;
+        if (clamped)
+        {
+            const double actualChain = 2.0 * stagesNow_ / (clockTarget * sr_);
+            eqPeriod = actualChain + rest;
+        }
+
         // FB TRACK: a peak EQ at f0 gives back the loop's loss there; the per-pass feedback is scaled so every note
         // decays like C3. At 0 %: the plain BBD loop.
         const double loss = std::max(0.25, bbd_.filterGain(f0) * std::abs(hLp * hHp));
-        double eqGiveBack = s.fbTrack;                          // the share of the loss the EQ gives back at f0
+        double eqGiveBack = clamped ? 0.0 : (double)s.fbTrack;   // no peak-EQ boost once the chain is clamped
         // this card's loop: its loss per pass differs by up to +-10 % (ANALOG 100 %); after note off the loop always
         // decays, even when it self-oscillates while held
         float gNow = s.fb;
@@ -1074,14 +1087,15 @@ private:
         // linearly, so the top octave gained nothing until ~90 %: Eugene "no difference"). The flat feedback never goes
         // above the knob's own gain (a flat gain > 1 grows the loop's lowest mode, see CLAUDE.md): the EQ at f0 gives back
         // whatever more is needed, loss^u with u >= t, and gNow = g_t / loss^(1-u)
-        if (gNow < 1.0f && gNow > 0.0f)
+        if (!clamped && gNow < 1.0f && gNow > 0.0f)
         {
             const double t = s.fbTrack, fb = gNow, r0 = -std::log(fb * loss) * f0, r1 = -std::log(fb) * kRefHz;
             const double gt = std::exp(-std::pow(r0, 1.0 - t) * std::pow(r1, t) / f0);
             eqGiveBack = loss < 1.0 ? std::clamp(1.0 - std::log(gt / fb) / std::log(loss), t, 1.0) : t;
             gNow = (float)(gt / std::pow(loss, 1.0 - eqGiveBack));
         }
-        eqFb_.setCoeffs(mpc::dsp::BiquadCoeffs::peak(sr_, (float)std::min(f0, 0.45 * sr_), 1.0f, (float)(-20.0 * std::log10(loss) * eqGiveBack)));
+        eqFb_.setCoeffs(clamped ? mpc::dsp::BiquadCoeffs::identity()
+                                : mpc::dsp::BiquadCoeffs::peak(sr_, (float)std::min(f0, 0.45 * sr_), 1.0f, (float)(-20.0 * std::log10(loss) * eqGiveBack)));
         // REL DAMP: a hand on the string after note off. The knob is a decay time (T60), even by ear: 4 s x 0.01^d
         // (30 % ~1 s, 50 % 400 ms, 70 % 160 ms, 100 % 40 ms), the same for every note; the exciter's feed into the loop
         // (its own release) is muted at the same rate, or a long exciter release keeps the string ringing
@@ -1089,7 +1103,7 @@ private:
         if (!gate_ && s.relDamp > 0.0f)
         {
             const double t60 = 4.0 * std::pow(0.01, (double)s.relDamp);
-            gNow = std::min(gNow, (float)std::pow(10.0, -3.0 * period / t60));
+            gNow = std::min(gNow, (float)std::pow(10.0, -3.0 * eqPeriod / t60));
             muteK_ = (float)std::pow(10.0, -3.0 / (t60 * sr_));
         }
         fbStep_ = (gNow - fbNow_) / 16.0f;

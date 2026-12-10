@@ -558,11 +558,46 @@ def make_ball_toggle_images(out_dir, sprites):
         im.save(os.path.join(out_dir, f"ball_{state}.png"), optimize=True)
 
 
-def make_segment_buttons(out_dir, sprites, copper_tile):
-    """Build riveted patinated brass segment buttons (2, 3, 4 way) with glowing Edison bulb."""
+def seg_cap_slug(cap):
+    """Filesystem-safe slug for a radio segment caption ('+' -> 'plus', '-' -> 'minus', etc.)."""
+    special = {"+": "plus", "-": "minus"}
+    if cap in special:
+        return special[cap]
+    return re.sub(r"[^a-z0-9]+", "_", cap.lower()).strip("_")
+
+
+def collect_radio_groups(pages, params_by_name):
+    """Collect every unique (n, tuple(captions), with_card_bg) radio group across all pages."""
+    groups = {}
+    for page in pages:
+        for r in range(4):
+            for c in range(4):
+                slot = page.rows[r][c]
+                if slot.param_name is None or not slot.widget.startswith("radio"):
+                    continue
+                n = int(slot.widget[5:])
+                full_name = resolve_param_name(page, slot.param_name)
+                p = params_by_name[full_name]
+                captions = tuple(slot.seg_labels or list(p.get("choices") or []))
+                if len(captions) != n:
+                    raise ValueError(f"Tab {page.tab_name} {full_name}: expected {n} captions, got {captions}")
+                cond = slot.visible_when is not None
+                key = (n, captions, cond)
+                if key not in groups:
+                    slug = "_".join(seg_cap_slug(x) for x in captions)
+                    comp_name = f"radio{n}_{slug}" + ("_cond" if cond else "")
+                    groups[key] = comp_name
+    return groups
+
+
+def make_segment_buttons(out_dir, sprites, copper_tile, pages, params_by_name):
+    """Build riveted patinated brass segment buttons (2, 3, 4 way) with glowing Edison bulb
+    AND crisp baked-in button labels (100% reliable on real MPC hardware, zero Label quirks!)."""
     lamp_on = sprites["lamp_on"].resize((14, 14), Image.Resampling.LANCZOS)
     lamp_off = sprites["lamp_off"].resize((14, 14), Image.Resampling.LANCZOS)
 
+    # Pre-render the 6 blank riveted patina-brass bases (2/3/4 way x on/off)
+    bases = {}
     for n, (bw, _xs) in SEG_SPECS.items():
         for state in ("on", "off"):
             im = Image.new("RGBA", (bw, SEG_H), (0, 0, 0, 0))
@@ -584,14 +619,39 @@ def make_segment_buttons(out_dir, sprites, copper_tile):
                                 outline=(255, 232, 168, 95) if state == "on" else (18, 12, 8, 160), width=1)
             for rx, ry in ((6, 6), (bw - 7, 6), (6, SEG_H - 7), (bw - 7, SEG_H - 7)):
                 draw_rivet(d, rx, ry, r=1)
-            # Edison lamp indicator centered near top
             if state == "on":
                 gl = Image.new("RGBA", (bw, SEG_H), (0, 0, 0, 0))
                 ImageDraw.Draw(gl).ellipse([bw // 2 - 11, -1, bw // 2 + 11, 21], fill=(255, 204, 78, 130))
                 gl = gl.filter(ImageFilter.GaussianBlur(4))
                 im = Image.alpha_composite(im, gl)
             im.alpha_composite(lamp_on if state == "on" else lamp_off, (bw // 2 - 7, 3))
-            im.save(os.path.join(out_dir, f"seg{n}_{state}.png"), optimize=True)
+            bases[(n, state)] = im
+
+    # Stamp crisp centered labels directly onto each unique (n, caption) button pair!
+    groups = collect_radio_groups(pages, params_by_name)
+    seen = set()
+    for (n, captions, _cond) in groups:
+        bw, _xs = SEG_SPECS[n]
+        for cap in captions:
+            key = (n, cap)
+            if key in seen:
+                continue
+            seen.add(key)
+            slug = seg_cap_slug(cap)
+            base_fs = 18 if cap in ("+", "-") else (15 if n == 4 else (16 if n == 3 else 17))
+            font = get_font(base_fs, "sans_bold")
+            # Auto-shrink slightly if a label is wide for its button
+            tmp_d = ImageDraw.Draw(bases[(n, "on")])
+            while base_fs > 11 and tmp_d.textlength(cap, font=font) > bw - 14:
+                base_fs -= 1
+                font = get_font(base_fs, "sans_bold")
+            for state in ("on", "off"):
+                im = bases[(n, state)].copy()
+                d = ImageDraw.Draw(im)
+                col = (255, 248, 224, 255) if state == "on" else (228, 208, 170, 235)
+                draw_text_shadow(d, (bw // 2, 30), cap, font, col, anchor="mm",
+                                 shadow=(10, 7, 4, 225))
+                im.save(os.path.join(out_dir, f"seg{n}_{slug}_{state}.png"), optimize=True)
 
 
 def make_browser_image(out_path, sprites):
@@ -1200,11 +1260,11 @@ def draw_page_artwork(base, page, sprites, lane_accent):
         draw_text_shadow(d, (tx, box0[1] + 68), "and BBD Resonator", get_font(12, "sans"), RGB_PARCHMENT + (220,))
         draw_text_shadow(d, (tx, box0[1] + 86), "into Main + FX Bus", get_font(12, "sans"), RGB_MUTED + (220,))
 
-        # Row 1 col 3: Compact FX Send Pipe Routing plaque (fits cleanly beside Chorus/Delay/Cauldron Sends!)
+        # Row 1 col 3: Compact FX Send Pipe Routing plaque (fits cleanly beside Chorus/Delay/Cauldron Mix!)
         box1 = (SLOT_X[3], SLOT_Y[1], SLOT_X[3] + SLOT_W, SLOT_Y[1] + SLOT_H)
         draw_info_plaque(base, copper2, box1, "FX BUS PIPING", [
-            ("F6 FX :", "Chorus · Delay · Cauldron"),
-            ("AMP   :", "Amount 0% = off, 100% = full"),
+            ("FX TAB :", "Chorus · Delay · Cauldron"),
+            ("AMP    :", "Amount 0% = off, 100% = full"),
         ], accent=lane_accent)
 
     elif page.artwork == "flt":
@@ -1217,10 +1277,10 @@ def draw_page_artwork(base, page, sprites, lane_accent):
 
     elif page.artwork == "lfo":
         box = (SLOT_X[0], SLOT_Y[3], SLOT_X[3] + SLOT_W, SLOT_Y[3] + SLOT_H)
-        draw_info_plaque(base, copper2, box, "MODULATION ARCHITECTURE  ·  PRESS F4 AGAIN FOR MATRIX SLOTS 1-8", [
+        draw_info_plaque(base, copper2, box, "MODULATION ARCHITECTURE  ·  DUAL LFOS · DIRECT ROUTES · MOD MATRIX", [
             ("LFO 1 / LFO 2 :", "Independent modulators (Free, Key Retrig, or Tempo Sync with musical Divisions)"),
             ("DIRECT ROUTES :", "Row 3 patches LFO 1 > Pitch / Fb Cut, Env > Pitch, and Aftertouch Pressure Ramp"),
-            ("MOD MATRIX    :", "Press F4 again for MTX1 (Slots 1-4) & MTX2 (Slots 5-8) - route any source to any lane param"),
+            ("MOD MATRIX    :", "Tap MOD tab again for MTX1 (Slots 1-4) & MTX2 (Slots 5-8) - route any source to any lane param"),
         ], accent=lane_accent)
 
     elif page.artwork in ("mtx1", "mtx2"):
@@ -1274,7 +1334,7 @@ def draw_page_artwork(base, page, sprites, lane_accent):
             (la_box, "LANE A",         "Exc 1/2 > Flt > BBD Reson > Out"),
             (lb_box, "LANE B",         "Independent 8-Voice Mirror"),
             (fx_box, "GLOBAL BBD FX",  "Shared Chorus + Multi-Mode Delay"),
-            (ms_box, "MASTER OUTPUT",  "Stereo Sum + Master Level (F5)"),
+            (ms_box, "MASTER OUTPUT",  "Stereo Sum + Master Reverb / XY"),
         ):
             draw_rounded_plate(base, bx, sprites["copper_panel_tile"], offset=(bx[0], bx[1]),
                                darken=0.58, border_col=(182, 138, 80, 235), accent_bar=None)
@@ -1291,11 +1351,11 @@ def draw_page_artwork(base, page, sprites, lane_accent):
 
     elif page.artwork == "chorus":
         box = (SLOT_X[0], SLOT_Y[3], SLOT_X[3] + SLOT_W, SLOT_Y[3] + SLOT_H)
-        draw_bbd_conduit_banner(base, sprites, box, "GLOBAL BBD STEREO CHORUS  ·  PRESS F6 AGAIN FOR DELAY")
+        draw_bbd_conduit_banner(base, sprites, box, "GLOBAL BBD STEREO CHORUS")
 
     elif page.artwork == "delay":
         box = (SLOT_X[0], SLOT_Y[3], SLOT_X[3] + SLOT_W, SLOT_Y[3] + SLOT_H)
-        draw_bbd_conduit_banner(base, sprites, box, "GLOBAL BBD DELAY LINE  ·  PRESS F6 AGAIN FOR DELAY MODES")
+        draw_bbd_conduit_banner(base, sprites, box, "GLOBAL BBD DELAY LINE")
 
     elif page.artwork == "dlymode":
         box = (SLOT_X[0], SLOT_Y[2], SLOT_X[3] + SLOT_W, SLOT_Y[3] + SLOT_H)
@@ -1308,7 +1368,7 @@ def draw_page_artwork(base, page, sprites, lane_accent):
         ], accent=RGB_COPPER)
 
     elif page.artwork == "cauldron":
-        # Compact Cauldron mini vessel emblem in Row 3 Col 3
+        # Compact Cauldron mini vessel emblem + LID function guide in Row 3 Col 3
         box_pot = (SLOT_X[3], SLOT_Y[3], SLOT_X[3] + SLOT_W, SLOT_Y[3] + SLOT_H)
         draw_rounded_plate(base, box_pot, copper2, offset=(60, 40), darken=0.46,
                            border_col=(172, 130, 76, 230), accent_bar=None)
@@ -1316,15 +1376,15 @@ def draw_page_artwork(base, page, sprites, lane_accent):
         if cage is not None:
             ch = 92
             cw = int(round(cage.width * ch / cage.height))
-            ox = box_pot[0] + 16
+            ox = box_pot[0] + 12
             oy = box_pot[1] + (SLOT_H - ch) // 2 + 2
             base.alpha_composite(cage.resize((cw, ch), Image.Resampling.LANCZOS), (ox, oy))
             d = ImageDraw.Draw(base)
-            tx = ox + cw + 14
-            draw_text_shadow(d, (tx, box_pot[1] + 22), "THE CAULDRON", get_font(14, "serif"), RGB_GOLD_LT + (245,))
-            draw_text_shadow(d, (tx, box_pot[1] + 46), "Insert via Lane OUT", get_font(12, "sans"), RGB_PARCHMENT + (225,))
-            draw_text_shadow(d, (tx, box_pot[1] + 66), "Press F6 again for", get_font(12, "sans"), RGB_PARCHMENT + (225,))
-            draw_text_shadow(d, (tx, box_pot[1] + 84), "CA HARM & MASTER", get_font(12, "sans_bold"), RGB_BRONZE_LT + (240,))
+            tx = ox + cw + 10
+            draw_text_shadow(d, (tx, box_pot[1] + 20), "CAULDRON LID", get_font(14, "serif"), RGB_GOLD_LT + (245,))
+            draw_text_shadow(d, (tx, box_pot[1] + 44), "On = Clamps lid shut", get_font(12, "sans_bold"), RGB_BRONZE_LT + (245,))
+            draw_text_shadow(d, (tx, box_pot[1] + 64), "Freezes the brew &", get_font(12, "sans"), RGB_PARCHMENT + (230,))
+            draw_text_shadow(d, (tx, box_pot[1] + 82), "holds grain buffer", get_font(12, "sans"), RGB_PARCHMENT + (230,))
 
     elif page.artwork == "ca_harm":
         # Full Glass-Bronze Cauldron + Harmony guide across Rows 2-3!
@@ -1680,7 +1740,7 @@ def make_ball_toggle_component(focus_col=COL_FOCUS_A):
     return component_definition(control_actions("knob overlay", double_click=False), children)
 
 
-def make_radio_component(n, focus_col=COL_FOCUS_A, with_card_bg=False):
+def make_radio_component(n, captions, focus_col=COL_FOCUS_A, with_card_bg=False):
     bw, xs = SEG_SPECS[n]
     children = []
     if with_card_bg:
@@ -1692,9 +1752,10 @@ def make_radio_component(n, focus_col=COL_FOCUS_A, with_card_bg=False):
         entry("name", "Label", label_data("Name", COL_NAME, 21.0, "SemiBold", "left verticallyCentred"),
               "14 10 262 34", "No", "Show", "Always"),
     ]
-    for i, x in enumerate(xs):
+    for i, (cap, x) in enumerate(zip(captions, xs)):
+        slug = seg_cap_slug(cap)
         children.append(entry(f"seg {i}", "Button",
-                              button_data(f"seg{n}_on.png", f"seg{n}_off.png", i, n),
+                              button_data(f"seg{n}_{slug}_on.png", f"seg{n}_{slug}_off.png", i, n),
                               f"{x} 54 {bw} {SEG_H}", "No", "Show", "Always"))
     return component_definition(control_actions("knob overlay", double_click=False), children)
 
@@ -1769,6 +1830,7 @@ def compute_qlink_rects(page):
 
 def build_tui_and_qlinks(pages, params_by_name):
     # Reusable component definitions
+    radio_groups = collect_radio_groups(pages, params_by_name)
     defs = [
         ("valve_uni",       make_knob_component("valve_uni.png", bipolar=False)),
         ("valve_uni_cond",  make_knob_component("valve_uni.png", bipolar=False, with_card_bg=True)),
@@ -1781,10 +1843,10 @@ def build_tui_and_qlinks(pages, params_by_name):
         ("fader_heat",      make_fader_component("fader_heat.png")),
         ("fader_color",     make_fader_component("fader_color.png")),
         ("ball_toggle",     make_ball_toggle_component()),
-        ("radio2",          make_radio_component(2)),
-        ("radio3",          make_radio_component(3)),
-        ("radio4",          make_radio_component(4)),
-        ("radio4_cond",     make_radio_component(4, with_card_bg=True)),
+    ]
+    for (n, captions, cond), comp_name in radio_groups.items():
+        defs.append((comp_name, make_radio_component(n, captions, with_card_bg=cond)))
+    defs += [
         ("knob overlay",         make_overlay_component(bipolar=False)),
         ("knob overlay bipolar", make_overlay_component(bipolar=True)),
     ]
@@ -1817,7 +1879,12 @@ def build_tui_and_qlinks(pages, params_by_name):
 
                 # Optional conditional visibility via IndexedEnabling
                 invalidating = None
-                comp_type = slot.widget
+                if slot.widget.startswith("radio"):
+                    n = int(slot.widget[5:])
+                    captions = tuple(slot.seg_labels or list(p.get("choices") or []))
+                    comp_type = radio_groups[(n, captions, slot.visible_when is not None)]
+                else:
+                    comp_type = slot.widget
                 if slot.visible_when is not None:
                     v_raw, v_idx = slot.visible_when
                     v_full = resolve_param_name(page, v_raw)
@@ -1827,7 +1894,8 @@ def build_tui_and_qlinks(pages, params_by_name):
                         raise ValueError(f"Invalid visible_when {(v_full, v_idx)} on {page.tab_name}")
                     referenced_discrete[vp["index"]] = v_choices
                     invalidating = [f"IndexedEnabling/{v_idx}/{len(v_choices)}/Parameter {vp['index']}"]
-                    comp_type = f"{slot.widget}_cond"
+                    if not slot.widget.startswith("radio"):
+                        comp_type = f"{slot.widget}_cond"
 
                 sx, sy = SLOT_X[c], SLOT_Y[r]
                 bounds = f"{sx} {sy} {SLOT_W} {SLOT_H}"
@@ -1842,28 +1910,6 @@ def build_tui_and_qlinks(pages, params_by_name):
                     remap=[("Data", handle)],
                     invalidating=invalidating,
                 ))
-
-                # Segment button captions sit strictly inside the slot bounds (so Q-Link rects stay symmetric!)
-                if slot.widget.startswith("radio"):
-                    n = int(slot.widget[5:])
-                    bw, xs = SEG_SPECS[n]
-                    captions = slot.seg_labels or list(p.get("choices") or [])
-                    if len(captions) != n:
-                        raise ValueError(f"Tab {page.tab_name} {full_name}: expected {n} captions, got {captions}")
-                    fs = 18.0 if n == 4 else (19.0 if n == 3 else 20.0)
-                    for ci, (cap, bx) in enumerate(zip(captions, xs)):
-                        children.append(entry(
-                            f"{full_name} seg {ci}",
-                            "Label",
-                            label_data("Text", COL_SEG_TEXT, fs, "Bold",
-                                       "horizontallyCentred verticallyCentred",
-                                       handle_name="Invalid", text=cap),
-                            f"{sx + bx} {sy + 69} {bw} 28",
-                            "No",
-                            "Hide",
-                            "Always",
-                            invalidating=invalidating,
-                        ))
 
         if page.artwork == "master":
             px, py, pw, ph = XY_PAD_BOX
@@ -2036,11 +2082,10 @@ def render_previews(skins_dir, preview_dir, pages, params_by_name, show_qlinks=T
                     captions = slot.seg_labels or list(p.get("choices") or [])
                     d.text((sx + 14, sy + 16), full_name, font=f_name, fill=RGB_PARCHMENT)
                     for ci, (cap, bx) in enumerate(zip(captions, xs)):
-                        btn = load_img(f"seg{n}_{'on' if ci == active_i else 'off'}.png")
+                        slug = seg_cap_slug(cap)
+                        btn = load_img(f"seg{n}_{slug}_{'on' if ci == active_i else 'off'}.png")
                         im.alpha_composite(btn, (sx + bx, sy + 54))
                         d = ImageDraw.Draw(im)
-                        d.text((sx + bx + bw // 2, sy + 82), cap, font=f_seg,
-                               fill=RGB_CREAM if ci == active_i else RGB_PARCHMENT, anchor="mm")
 
         if page.artwork == "master":
             px, py, pw, ph = XY_PAD_BOX
@@ -2100,7 +2145,7 @@ def main():
 
     print("  rendering 90-deg ball valve toggles & riveted Edison-lamp segment buttons...")
     make_ball_toggle_images(args.out, sprites)
-    make_segment_buttons(args.out, sprites, sprites["copper_panel_tile"])
+    make_segment_buttons(args.out, sprites, sprites["copper_panel_tile"], pages, params_by_name)
     make_conditional_card_pngs(args.out, sprites)
     make_xy_puck_png(os.path.join(args.out, "xy_puck.png"))
 

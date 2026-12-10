@@ -12,8 +12,8 @@
   "file64": "VST/excitebbd-arm64.so",
   "description": "Exciter / BBD-resonator synth: two exciters ring a bucket-brigade delay loop; two lanes of 8 voice cards, BBD chorus and delay.",
   "author": "esazhin",
-  "url": "",
-  "license": "MIT AND BSL-1.0",
+  "url": "https://github.com/esazhin/BBrigadier",
+  "license": "GPL-3.0-or-later",
   "cxxStd": "c++20",
   "includeDirs": [
     "external/CloudSeedCore",

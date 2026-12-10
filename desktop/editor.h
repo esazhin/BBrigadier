@@ -1204,7 +1204,7 @@ private:
                 const Rect& rcp = secR_[(size_t)cp];
                 const double ox = rcp.x + (rcp.w - 230.0) * 0.5;
                 const double oy = rcp.y + (rcp.h - 250.0) * 0.5 + 4.0;
-                const double xMan = ox + 12.0;                      // left face of 4-port bronze manifold on Cauldron
+                const double xMan = ox + 26.0;                      // left face of 4-port bronze manifold on Cauldron
                 const double yP0 = oy + 77.0;                       // Port 1: Lane A Cauldron Mix (Insert)
                 const double yP1 = oy + 105.0;                      // Port 2: Lane B Cauldron Mix (Insert)
                 const double yP2 = oy + 133.0;                      // Port 3: Chorus>Cauldron (Late Return)
@@ -1239,10 +1239,10 @@ private:
                 {
                     const Rect& rca = secR_[(size_t)ca];
                     const double yOut = rca.y + rca.h * 0.5;
-                    sp::drawRoundedTintedPipe(cr, { { ox + 206.0, yOut }, { rca.x, yOut } }, 0.0, 14.0, 1, true);
-                    sp::drawPipeWallCollarH(cr, ox + 206.0, yOut, 0.95);
+                    sp::drawRoundedTintedPipe(cr, { { ox + 184.0, yOut }, { rca.x, yOut } }, 0.0, 14.0, 1, true);
+                    sp::drawPipeWallCollarH(cr, ox + 184.0, yOut, 0.95);
                     sp::drawPipeWallCollarH(cr, rca.x, yOut, 0.95);
-                    sp::drawPipeFlowArrow(cr, 0.5 * (ox + 206.0 + rca.x), yOut, 0, { 1.00, 0.68, 0.28 });
+                    sp::drawPipeFlowArrow(cr, 0.5 * (ox + 184.0 + rca.x), yOut, 0, { 1.00, 0.68, 0.28 });
                 }
             }
             if (dl >= 0 && tc >= 0)
