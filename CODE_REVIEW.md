@@ -1,4 +1,4 @@
-# ExciteBBD Deep Code Review (Embedded / ARM Audio / AKAI MPC Target)
+# BBrigadier Deep Code Review (Embedded / ARM Audio / AKAI MPC Target)
 
 **Date:** 2026-12-08  
 **Target Hardware:** AKAI MPC Live 3 (RK3588: Cortex-A76/A55) and siblings — MPC Live / Live II / One / X / Force (RK3288: 32-bit ARMv7 Cortex-A17) and MPC One+ / Key 37 / Key 61 / X SE (RK3568: in-order ARMv8 Cortex-A55).  

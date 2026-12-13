@@ -1,7 +1,7 @@
 # HANDOFF (2026-12-10): Randomizer, Master FX page with XY, Steamworks FX routing
 
 For the next agent. Read CLAUDE.md first (rules, tests, everything learned), then this. Owner: Eugene. Plugin shown as
-BBrigadier; code / ids stay ExciteBBD. Not a git repo: back up a file to your scratch folder before big edits.
+BBrigadier; internal code identifiers retain their historical names. Not a git repo: back up a file to your scratch folder before big edits.
 
 ## Ground rules (from CLAUDE.md, the ones that bite)
 - Parameters are APPEND-ONLY (ids and order). New globals go after `kCaToCh, kCaToDl` (just before `kNumParams` in the

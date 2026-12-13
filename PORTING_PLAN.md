@@ -4,7 +4,7 @@ Brief for a separate agent. Written 2026-12-09. Read `CLAUDE.md` first (rules, t
 
 ## Goal
 
-Ship BBrigadier (project folder and code name ExciteBBD) as:
+Ship BBrigadier as:
 - a **VST3** (Linux, then Windows);
 - a **Windows CLAP** (the same binary family; Bitwig, Reaper and FL Studio load CLAP).
 

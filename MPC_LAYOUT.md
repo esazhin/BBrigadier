@@ -1,4 +1,4 @@
-# ExciteBBD - MPC screen layout (spec for the skin agent)
+# BBrigadier - MPC screen layout (spec for the skin agent)
 
 Eugene's decisions (2026-12-08): lane B is a FULL MIRROR of lane A (as sub-pages), the MPC shows 8 of the 16 mod
 slots, and the look is the skin agent's call (steampunk family; the SDK kit generator is fine for a first device test).
@@ -12,7 +12,7 @@ slots, and the look is the skin agent's call (steampunk family; the SDK kit gene
 - This spec uses `"qlinkGroups": "rows"` (Bank Direction "RowTopDown"): each row of 4 is one knob block / focus box.
 - `tools/gen_ui.py` puts each page on its own function key (SubTab 1, no sub-tabs). For the key / sub-tab structure
   below either post-process its TUI.json (fnKeyIndex / fnKeySubIndex) and Q-Links.json (Tab / SubTab), or write the skin by
-  hand in `ExciteBBD/skins/` (build.py then copies it verbatim and skips the generator). See `tools/make_mpc_skin.py`.
+  hand in the project's `skins/` directory (build.py then copies it verbatim and skips the generator). See `tools/make_mpc_skin.py`.
 - Parameters are referenced by NAME in ui.json. Every lane parameter is "A <name>" / "B <name>" (ids `x` / `b_x`), so
   lane B pages are lane A's with the prefix swapped. Globals have no prefix.
 
@@ -113,8 +113,8 @@ Attack, Decay, Release, Rel Damp
 ## Rules for whoever builds it
 - Parameters are append-only: never rename ids or reorder. The MPC build must compile without EXCITEBBD_DESKTOP /
   EXCITEBBD_HQ, C++20 (mpc-build.json).
-- Build + check from external/mpc-sdk: `python3 tools/build.py "<ExciteBBD path>"` (0 errors, 0 warnings; it validates
-  the skin: handles in range, Q-Link rectangles), then `.sdk-tools/host_sim "<ExciteBBD>/build/native/bbrigadier.so" test
+- Build + check from external/mpc-sdk: `python3 tools/build.py "<project path>"` (0 errors, 0 warnings; it validates
+  the skin: handles in range, Q-Link rectangles), then `.sdk-tools/host_sim "<project>/build/native/bbrigadier.so" test
   --seconds 4 --notes 48,52,55,60 --block 128` (all PASS).
 - Deploy only with Eugene's explicit yes (see CLAUDE.md "MPC BUILD").
 

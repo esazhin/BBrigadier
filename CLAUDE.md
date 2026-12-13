@@ -1,9 +1,9 @@
-# ExciteBBD: working notes for Claude
+# BBrigadier: working notes for Claude
 
 Exciter / BBD-resonator synth (reference: Morphor ECHON 6). One engine on the MPC SDK's
 `mpc::Plugin` (`src/ExciteBBD.cpp`), a CLAP wrapper for the desktop (`desktop/clap_entry.cpp`, `EXCITEBBD_DESKTOP`).
 Read README.md for the design.
-NAME (2026-12-09): shown as BBrigadier (CLAP name, PluginInfo / plugin.json name). Code, files and ids stay ExciteBBD /
+PRODUCT NAME (2026-12-09): BBrigadier (CLAP name, PluginInfo / plugin.json name). Historical code, file and ID names include
 org.excitebbd.excitebbd / uid EBBD. On the MPC the name IS the folder ("esazhin - VST - BBrigadier"), native lib
 build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote export takes BBrigadier. SDK and CLAP are pinned under external/. See README.md for setup.
 

@@ -1,12 +1,12 @@
-# BBrigadier (ExciteBBD)
+# BBrigadier
 
-![BBrigadier CLAP main plugin page](docs/bbrigadier-clap.png)
+![BBrigadier Steamworks skin main panel](docs/bbrigadier-clap.png)
 
-An exciter / resonator synth voice whose resonator is a **bucket-brigade delay line** (BBD) in a filtered feedback
-loop, the per-voice architecture of Morphor's ECHON 6 (used as the reference; ExciteBBD contains nothing from it).
-CLAP on the desktop for fast iteration; the same engine is written against Akai's MPC plugin SDK for the port.
+An exciter / resonator synthesizer built around a **bucket-brigade delay line** (BBD) in a filtered feedback loop.
+The ECHON 6 was used as an architectural reference; BBrigadier contains no code from it. Available as a desktop
+CLAP/VST3 plugin and as a native Akai MPC plugin.
 
-**2 lanes x 16 voice cards, 2 exciters per voice** (UB-Xa-style voice cards: one panel per lane, every card
+**Up to 32 voices: 2 lanes x 16 voice cards, 2 exciters per voice** (UB-Xa-style voice cards: one panel per lane, every card
 its own components).
 
 * **Lanes A / B**, each a full panel. **VOICES** (- 0..16 +; 1 = mono with legato / glide) per lane: what isn't added
@@ -14,6 +14,10 @@ its own components).
   split key, B from it), Channel (A = MIDI ch 1, B = ch 2). Sustain pedal (CC64).
 * **Per voice**: EXCITER 1 (+ EXT IN) and EXCITER 2 (switch on to add it), each VCO shape morph + tune/fine + S&H
   noise + its own DADSR, mixed by BLEND into the voice's own BBD resonator.
+* **BBD Chip Lab**: choose among the modeled BBD chips, then tune the compander and clock bleed for each lane's
+  resonator. Stage count and clock controls shape the delay character and aliasing.
+* **Tube Lab**: per-lane preamp and power-amp tube models, drive, Baxandall bass/mid/treble EQ, presence, and sag.
+  The tube chain runs after the lane's voice mix and before the effects sends.
 * **ANALOG** (per lane): every card has fixed tolerances (VCO tuning +-4 ct, BBD clock +-3 ct, loss per pass +-10 %,
   filter cutoffs +-0.12 oct, envelope times +-12 %, level +-1 dB, LFO rate +-8 % and its own LFO phase), a slow pitch
   drift (+-6 ct) and free-running oscillators, all scaled by ANALOG. **SPREAD** sets the stereo width, **SPREAD BY** how: Key (C0 left,
@@ -76,7 +80,7 @@ See [dependencies](external/VENDORED.md) and [factory level measurements](docs/p
 For standalone CLAP development and offline tests, use a C++20 compiler, Cairo, FreeType and X11 development packages.
 
 ```sh
-sh desktop/build.sh install                 # -> desktop/build/ExciteBBD.clap, copied to ~/.clap
+sh desktop/build.sh install                 # builds and installs the CLAP plugin
 sh tools/build_tools.sh                     # -> tools/build/render, render_asan, clap_play (tests)
 tools/build/render pitch [stages 0-6] [pol 0-1]     # tuning across the keyboard
 tools/build/render stress                           # extremes: bounded, finite
@@ -84,7 +88,7 @@ tools/build/render bench                            # CPU per stage count / note
 tools/build/render render "Bowed BBD" out.wav 36 48 60
 tools/build/render regress                          # pass / fail checks (block size, unison, modes, delay idle ...)
 tools/build/render fltstress | unistress            # filters at random extremes / random playing with unison
-tools/build/clap_play desktop/build/ExciteBBD.clap <preset#> out.wav [notes]   # through the CLAP API (EXTIN=1: saw on the input)
+tools/build/clap_play <desktop-build-plugin.clap> <preset#> out.wav [notes]   # through the CLAP API (EXTIN=1: saw on the input)
 ```
 
 CPU (desktop, one voice): 0.4 % of a core at low notes, 0.8 % at C4, 5 % at C6 with 2048 stages.
@@ -105,5 +109,6 @@ presets. Browse the complete bank from the plugin preset selector.
 
 ## Release 1.0.0
 
-Version 1.0.0 adds 16-voice-per-lane polyphony, expanded BBD chip and clock controls, tube stages, updated skins, and
-refined factory presets. Builds are available for MPC VST2, Linux CLAP/VST3, and Windows CLAP/VST3 in the GitHub release.
+Version 1.0.0 supports up to 32 voices (16 per lane), adds the BBD Chip Lab and Tube Lab, and includes updated skins
+and refined factory presets. Builds are available for MPC, Linux CLAP/VST3, and Windows CLAP/VST3 in the
+[GitHub release](https://github.com/esazhin/BBrigadier/releases/tag/v1.0.0).
