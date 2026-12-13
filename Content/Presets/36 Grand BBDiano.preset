@@ -1,0 +1,228 @@
+# BBrigadier | 36 | Grand BBDiano
+name = Grand BBDiano
+
+# Keyboard and room
+mode = 0
+master = -11.9
+chon = 1
+chrate = 0.24
+chdepth = 6
+chtime = 9
+chret = 20
+dlon = 1
+dlsync = 0
+dltime = 33
+dlfb = 12
+dlret = 21
+rvon = 1
+rveng = 1
+rvsize = 3
+rvdecay = 35
+rvamt = 10
+
+# A | Exciter 1 rings longer on low keys. Exciter 2 supplies the short hammer contact.
+voices = 16
+steal = 1
+exshape = 2
+extune = 0
+exfine = 8
+exnoise = 7
+nrate = 19500
+exlvl = 96
+eatt = 0.25
+edec = 1700
+esus = 0
+erel = 48
+evel = 100
+f1cut = 1320
+f1res = 44
+f1mode = 39
+f1key = 10
+f1vel = 100
+f1env = 9
+f1dec = 10
+x2on = 1
+x2shape = 1.5
+x2tune = 12
+x2fine = 12
+x2noise = 65
+x2lvl = 50
+x2att = 1.2
+x2dec = 27
+x2sus = 0
+x2rel = 40
+x2vel = 100
+f2cut = 1950
+f2mode = 32
+x2nrate = 18000
+f2dec = 13
+f2env = 0
+f2res = 55
+f2key = 8
+f2vel = 15
+fb = 72
+rtune = 19
+rfine = 9
+stages = 4
+rdamp = 65
+drive = 0
+fbcut = 13000
+incut = 16500
+hiss = 0
+mix = 29
+analog = 5
+spread = 12
+level = -8
+aamt = 100
+aatt = 0.15
+adec = 1900
+asus = 0
+arel = 85
+avel = 75
+ofcut = 21.25
+ofenv = -38
+ofacc = 100
+ofsus = 100
+ofatt = 0.03
+ofkey = 33
+ofvel = 100
+# Velocity -> level
+m1src = 5
+m1dst = 40
+m1dep = 10
+# Key -> level
+m2src = 6
+m2dst = 40
+m2dep = -72
+# Key -> edec
+m4src = 6
+m4dst = 9
+m4dep = -80
+# Velocity -> ofcut
+m6src = 5
+m6dst = 142
+m6dep = 100
+
+
+# A | Key -> adec
+m8src = 6
+m8dst = 170
+m8dep = -12
+
+
+# B | String body and decay
+b_exshape = 2
+b_extune = 12
+b_exfine = 3
+b_exnoise = 7
+b_nrate = 22000
+b_exlvl = 100
+b_eatt = 0.12
+b_edec = 450
+b_esus = 0
+b_erel = 80
+b_evel = 100
+b_f1cut = 1000
+b_f1key = 20
+b_f1vel = 85
+b_f1env = -15
+b_f1dec = 35
+b_x2on = 1
+b_x2shape = 1
+b_x2tune = 0
+b_x2fine = -1.1
+b_x2lvl = 85
+b_x2att = 1.6
+b_x2dec = 2200
+b_x2sus = 25
+b_x2rel = 200
+b_x2vel = 74
+b_f2cut = 700
+b_f2key = 55
+b_f2vel = 64
+b_f2env = -40
+b_f2att = 0.05
+b_f2dec = 180
+b_fb = 93
+b_fbtrack = 95
+b_stages = 5
+b_bbdchip = 3
+b_rdamp = 40
+b_fbcut = 15500
+b_incut = 16000
+b_drive = 0
+b_hiss = 0
+b_mix = 12
+b_analog = 6
+b_rfine = 1
+b_spread = 24
+b_adly = 0.08
+b_aamt = 100
+b_aatt = 0.16
+b_adec = 2300
+b_asus = 0
+b_arel = 250
+b_avel = 65
+b_level = -10
+b_voices = 16
+b_steal = 1
+b_sendch = 8
+b_senddl = 8
+b_ofcut = 40
+b_ofmode = 100
+b_ofres = 27
+b_f1acc = 100
+b_f1sus = 100
+b_f1att = 0.05
+b_f2acc = 72
+b_f2sus = 100
+# Velocity -> level
+b_m1src = 5
+b_m1dst = 40
+b_m1dep = 34
+# Velocity -> f2env
+b_m2src = 5
+b_m2dst = 127
+b_m2dep = 18
+# Key -> x2dec
+b_m3src = 6
+b_m3dst = 23
+b_m3dep = -26
+# Velocity -> x2shape
+b_m4src = 5
+b_m4dst = 15
+b_m4dep = 6
+# Key -> x2shape
+b_m5src = 6
+b_m5dst = 15
+b_m5dep = -90
+# Key -> ofcut
+b_m6src = 6
+b_m6dst = 142
+b_m6dep = -22
+# Key -> f2cut
+b_m8src = 6
+b_m8dst = 125
+b_m8dep = -35
+# Key -> adec
+b_m9src = 6
+b_m9dst = 170
+b_m9dep = -43
+
+# B | Key -> adly
+b_m10src = 6
+b_m10dst = 168
+b_m10dep = -14
+
+# B | Key -> aatt
+b_m11src = 6
+b_m11dst = 169
+b_m11dep = -24
+
+# B | Let soft strikes bring in some body during the hammer contact.
+b_m12src = 3
+b_m12dst = 174
+b_m12dep = -90
+b_m13src = 5
+b_m13dst = 174
+b_m13dep = 100

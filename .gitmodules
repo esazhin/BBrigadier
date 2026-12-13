@@ -13,3 +13,18 @@
 [submodule "external/vst3sdk"]
 	path = external/vst3sdk
 	url = https://github.com/steinbergmedia/vst3sdk.git
+[submodule "external/mpc-sdk"]
+	path = external/mpc-sdk
+	url = https://github.com/inmusic-software/mpc-plugin-builder-sdk.git
+[submodule "external/clap"]
+	path = external/clap
+	url = https://github.com/free-audio/clap.git
+[submodule "external/sst-effects"]
+	path = external/sst-effects
+	url = https://github.com/surge-synthesizer/sst-effects.git
+[submodule "external/sst-filters"]
+	path = external/sst-filters
+	url = https://github.com/surge-synthesizer/sst-filters.git
+[submodule "external/sst-basic-blocks"]
+	path = external/sst-basic-blocks
+	url = https://github.com/surge-synthesizer/sst-basic-blocks.git

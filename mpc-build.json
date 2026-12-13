@@ -1,0 +1,11 @@
+{
+  "cxxStd": "c++20",
+  "includeDirs": [
+    "external/CloudSeedCore",
+    "external/simde",
+    "external/sst-effects/include",
+    "external/sst-filters/include",
+    "external/sst-basic-blocks/include",
+    "external/fmt/include"
+  ]
+}

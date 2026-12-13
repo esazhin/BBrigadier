@@ -40,3 +40,4 @@ b_lfbcut = 15
 b_voices = 8
 b_analog = 80
 b_spread = 70
+master = -11.2

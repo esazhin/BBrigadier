@@ -1,5 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
-name = Drum Resonator
+name = Drum Resonator - Ext In
 exext = 100
 esus = 100
 erel = 300
@@ -8,3 +8,4 @@ fb = 81.742569
 hiss = 5
 rdamp = 50
 mix = 60
+master = 4.0

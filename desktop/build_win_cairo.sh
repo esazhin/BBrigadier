@@ -1,7 +1,7 @@
 #!/bin/sh
-# build_win_cairo.sh - Build static Windows x86_64 Cairo (zlib + libpng + pixman + cairo)
-# using MinGW-w64 so BBrigadier.vst3 / .clap ships with zero external DLL dependencies.
-# Uses native Win32 GDI fonts (no FreeType / Fontconfig / GLib needed).
+# build_win_cairo.sh - Build static Windows x86_64 Cairo + FreeType (zlib + libpng + freetype + pixman + cairo)
+# using MinGW-w64 so BBrigadier.vst3 / .clap ships with zero external DLL dependencies while rendering
+# embedded Titillium Web TTF fonts identically on Windows and Linux via cairo_ft_*.
 set -eu
 
 D=$(cd "$(dirname "$0")" && pwd)
@@ -12,8 +12,8 @@ HOST="x86_64-w64-mingw32"
 JOBS=$(nproc 2>/dev/null || echo 4)
 CMAKE="${CMAKE:-$([ -x /usr/bin/cmake ] && echo /usr/bin/cmake || command -v cmake)}"
 
-if [ -f "$PREFIX/lib/libcairo.a" ] && [ "${FORCE_REBUILD:-0}" != "1" ]; then
-  echo "Static Windows Cairo already built in $PREFIX (set FORCE_REBUILD=1 to rebuild)"
+if [ -f "$PREFIX/lib/libcairo.a" ] && [ -f "$PREFIX/lib/libfreetype.a" ] && [ "${FORCE_REBUILD:-0}" != "1" ]; then
+  echo "Static Windows Cairo + FreeType already built in $PREFIX (set FORCE_REBUILD=1 to rebuild)"
   exit 0
 fi
 
@@ -30,8 +30,8 @@ windres = '${HOST}-windres'
 pkg-config = 'pkg-config'
 
 [built-in options]
-c_args = ['-I${STAGE}/include', '-DCAIRO_WIN32_STATIC_BUILD=1']
-cpp_args = ['-I${STAGE}/include', '-DCAIRO_WIN32_STATIC_BUILD=1']
+c_args = ['-I${STAGE}/include', '-I${STAGE}/include/freetype2', '-DCAIRO_WIN32_STATIC_BUILD=1']
+cpp_args = ['-I${STAGE}/include', '-I${STAGE}/include/freetype2', '-DCAIRO_WIN32_STATIC_BUILD=1']
 c_link_args = ['-L${STAGE}/lib']
 cpp_link_args = ['-L${STAGE}/lib']
 
@@ -116,7 +116,23 @@ EOF
   cp "$STAGE/lib/pkgconfig/libpng.pc" "$STAGE/lib/pkgconfig/libpng16.pc"
 fi
 
-# 3. pixman 0.44.2
+# 3. FreeType 2.13.3 (static, zlib only; no png/bzip2/brotli/harfbuzz)
+FT_VER="2.13.3"
+fetch "https://download.savannah.gnu.org/releases/freetype/freetype-${FT_VER}.tar.xz" "$WORK/freetype.tar.xz"
+if [ ! -f "$STAGE/lib/libfreetype.a" ]; then
+  echo "==> Building static freetype ${FT_VER}"
+  rm -rf "$WORK/freetype-${FT_VER}" "$WORK/build-freetype"
+  tar -xJf "$WORK/freetype.tar.xz" -C "$WORK"
+  meson setup "$WORK/build-freetype" "$WORK/freetype-${FT_VER}" \
+    --cross-file "$CROSS_FILE" \
+    --prefix="$STAGE" --libdir=lib \
+    --buildtype=release --default-library=static \
+    -Dzlib=enabled -Dpng=disabled -Dbzip2=disabled -Dbrotli=disabled -Dharfbuzz=disabled -Dtests=disabled
+  ninja -C "$WORK/build-freetype" -j"$JOBS"
+  ninja -C "$WORK/build-freetype" install
+fi
+
+# 4. pixman 0.44.2
 PIXMAN_VER="0.44.2"
 fetch "https://www.cairographics.org/releases/pixman-${PIXMAN_VER}.tar.gz" "$WORK/pixman.tar.gz"
 if [ ! -f "$STAGE/lib/libpixman-1.a" ]; then
@@ -132,7 +148,7 @@ if [ ! -f "$STAGE/lib/libpixman-1.a" ]; then
   ninja -C "$WORK/build-pixman" install
 fi
 
-# 4. cairo 1.18.2 (image + win32 + png, static, zero FreeType/Fontconfig/GLib)
+# 5. cairo 1.18.2 (image + win32 + png + freetype, static, zero Fontconfig/GLib/DWrite)
 CAIRO_VER="1.18.2"
 fetch "https://www.cairographics.org/releases/cairo-${CAIRO_VER}.tar.xz" "$WORK/cairo.tar.xz"
 if [ ! -f "$STAGE/lib/libcairo.a" ]; then
@@ -143,8 +159,8 @@ if [ ! -f "$STAGE/lib/libcairo.a" ]; then
     --cross-file "$CROSS_FILE" \
     --prefix="$STAGE" --libdir=lib \
     --buildtype=release --default-library=static \
-    -Dpng=enabled -Dzlib=enabled \
-    -Dfontconfig=disabled -Dfreetype=disabled -Dglib=disabled \
+    -Dpng=enabled -Dzlib=enabled -Dfreetype=enabled \
+    -Dfontconfig=disabled -Dglib=disabled \
     -Dxlib=disabled -Dxcb=disabled -Dquartz=disabled \
     -Dspectre=disabled -Dsymbol-lookup=disabled -Dtee=disabled \
     -Dtests=disabled -Ddwrite=disabled
@@ -156,5 +172,5 @@ mkdir -p "$PREFIX/include" "$PREFIX/lib"
 cp -a "$STAGE/include/." "$PREFIX/include/"
 cp -a "$STAGE/lib/"*.a "$PREFIX/lib/"
 
-echo "==> Static Windows Cairo ready in $PREFIX"
+echo "==> Static Windows Cairo + FreeType ready in $PREFIX"
 ls -lh "$PREFIX/lib/"*.a

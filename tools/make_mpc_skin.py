@@ -26,7 +26,7 @@ import sys
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageChops
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SDK_TOOLS = os.path.normpath(os.path.join(ROOT, "..", "Sixteen04", "sdk", "tools"))
+SDK_TOOLS = os.path.normpath(os.path.join(ROOT, "external", "mpc-sdk", "tools"))
 if SDK_TOOLS not in sys.path:
     sys.path.insert(0, SDK_TOOLS)
 
@@ -938,7 +938,7 @@ EMPTY = Slot(None)
 def make_exc_rows(suffix, is_b):
     fader = "fader_amber"
     s = f" {suffix}" if suffix else ""
-    slot_2_2 = S("Exciter 2", "ball_toggle") if suffix == "2" else S("Ext In", "gauge_uni")
+    slot_2_2 = S("Exciter 2", "ball_toggle") if suffix == "2" else S("Exciter 1", "ball_toggle")
     return [
         [S(f"Shape{s}", "gauge_uni"),     S(f"Tune{s}", "gauge_bi"),       S(f"Fine{s}", "gauge_bi"),   S(f"Level{s}", fader)],
         [S(f"Noise Mix{s}", fader),       S(f"Noise Rate{s}", "gauge_uni"), slot_2_2,                   S(f"Velocity{s}", "valve_uni")],
@@ -961,9 +961,21 @@ def make_reson_rows():
     return [
         [S("Feedback", "valve_uni"), S("Fb Track", "valve_uni"), S("Res Tune", "gauge_bi"),   S("Res Fine", "gauge_bi")],
         [S("Input Cut", "gauge_uni"), S("Fb Cut", "gauge_uni"),  S("Drive", "valve_uni"),     S("Rel Damp", "gauge_uni")],
-        [S("Polarity", "radio2", ["+", "-"]), S("BBD Stages", "radio4", ["256", "512", "1024", "2048"]),
+        [S("Polarity", "radio2", ["+", "-"]), S("BBD Stages", "gauge_uni"),
          S("BBD Hiss", "valve_uni"), S("Detune", "valve_uni")],
         [S("Heat", "fader_heat"), S("Color", "fader_color"), EMPTY, EMPTY],
+    ]
+
+
+def make_tube_rows():
+    pre_tubes = ["12AX7", "12AU7", "EF86", "6SN7"]
+    amp_tubes = ["6L6", "EL34", "KT88", "Edis"]
+    chips = ["Juno", "3005", "1024", "HiFi"]
+    return [
+        [S("Pre Tube", "radio4", pre_tubes), S("Pre Drive", "gauge_uni"),  S("Amp Tube", "radio4", amp_tubes), S("Amp Drive", "gauge_uni")],
+        [S("Bass", "valve_bi"),              S("Mid", "valve_bi"),         S("Treble", "valve_bi"),            S("Presence", "valve_uni")],
+        [S("Sag", "valve_uni"),              S("Lane Mute", "ball_toggle"), S("Ext In", "gauge_uni"),          EMPTY],
+        [S("BBD Chip", "radio4", chips),     S("BBD Stages", "gauge_uni"), S("Compander", "valve_uni"),        S("Clock Bleed", "valve_uni")],
     ]
 
 
@@ -972,7 +984,7 @@ def make_out_rows(is_b):
     return [
         [S("Dry/Wet", fader),            S("Pan", "valve_bi"),         S("Level Out", fader),       EMPTY],
         [S("Chorus Send", fader),        S("Delay Send", fader),       S("Cauldron Mix", fader),    EMPTY],
-        [S("Amp Amount", "valve_uni"),   S("Amp Delay", "gauge_uni"),  EMPTY,                       EMPTY],
+        [S("Amp Amount", "valve_uni"),   S("Amp Delay", "gauge_uni"),  S("Lane Mute", "ball_toggle"), EMPTY],
         [S("Amp Attack", fader),         S("Amp Decay", fader),        S("Amp Sustain", fader),     S("Amp Release", fader)],
     ]
 
@@ -1014,44 +1026,41 @@ def make_mtx_rows(start_slot):
     return rows
 
 
-def make_voice_rows():
+def make_voice_rows(is_b=False):
+    row4 = (
+        [S("Analog", "valve_uni"), S("@A Lane Mute", "ball_toggle"), S("@B Lane Mute", "ball_toggle"), S("@Master", "fader_amber")]
+        if is_b else
+        [S("Analog", "valve_uni"), S("@Lane Mode", "radio3", ["Layer", "Split", "Channel"]), S("@Split Key", "gauge_uni"), S("@Overlap", "gauge_uni")]
+    )
     return [
         [S("Voices", "gauge_uni"), S("Unison", "gauge_uni"), S("Uni Detune", "valve_uni"), S("Uni Width", "valve_uni")],
         [S("Assign", "radio2", ["Rotate", "Reset"]), S("Steal", "radio2", ["Chirp", "Clean"]),
          S("Keep Low", "ball_toggle"), S("Legato", "ball_toggle")],
         [S("Glide", "gauge_uni"), S("Bend Range", "gauge_uni"), S("Spread", "valve_uni"),
          S("Spread By", "radio2", ["Key", "Voice"])],
-        [S("Analog", "valve_uni"), EMPTY, EMPTY, EMPTY],
-    ]
-
-
-def make_lanes_rows():
-    return [
-        [S("Lane Mode", "radio3", ["Layer", "Split", "Channel"]), S("Split Key", "gauge_uni"),
-         S("Overlap", "gauge_uni"), S("Master", "fader_amber")],
-        [EMPTY, EMPTY, EMPTY, EMPTY],
-        [EMPTY, EMPTY, EMPTY, EMPTY],
-        [EMPTY, EMPTY, EMPTY, EMPTY],
+        row4,
     ]
 
 
 def make_chorus_rows():
+    chips = ["Juno", "3005", "1024", "HiFi"]
     return [
         [S("Chorus On", "ball_toggle"), S("Chorus Rate", "gauge_uni"), S("Chorus Depth", "valve_uni"), S("Chorus Time", "gauge_uni")],
         [S("Chorus Fb", "valve_uni"),   S("Chorus Return", "fader_amber"), S("Chorus>Delay", "fader_amber"), EMPTY],
         [S("Chorus Low Cut", "gauge_uni"), S("Chorus High Cut", "gauge_uni"), EMPTY, EMPTY],
-        [EMPTY, EMPTY, EMPTY, EMPTY],
+        [S("Chorus Chip", "radio4", chips), S("Chorus Stages", "gauge_uni"), S("Chorus Compander", "valve_uni"), S("Chorus Bleed", "valve_uni")],
     ]
 
 
 def make_delay_rows():
+    chips = ["Juno", "3005", "1024", "HiFi"]
     return [
         [S("Delay On", "ball_toggle"), S("Delay Sync", "radio2", ["Free", "Sync"]),
          S("Delay Time", "gauge_uni", visible_when=("Delay Sync", 0), blank_hint="DELAY SYNC = FREE"),
          S("Delay Div", "gauge_uni", visible_when=("Delay Sync", 1), blank_hint="DELAY SYNC = SYNC")],
         [S("Delay Fb", "valve_uni"), S("Delay Tone", "gauge_uni"), S("Delay Wow", "valve_uni"), S("Ping-Pong", "ball_toggle")],
         [S("Delay Return", "fader_amber"), S("Delay Low Cut", "gauge_uni"), S("Delay High Cut", "gauge_uni"), EMPTY],
-        [EMPTY, EMPTY, EMPTY, EMPTY],
+        [S("Delay Chip", "radio4", chips), S("Delay Stages", "gauge_uni"), S("Delay Compander", "valve_uni"), S("Delay Bleed", "valve_uni")],
     ]
 
 
@@ -1128,11 +1137,13 @@ def build_all_pages():
         PageSpec(1, 3, "B FLT1",   "b_flt1",   "B", "EXCITER 1 FILTER", "STATE-VARIABLE LP / BP / HP · ENVELOPE",   make_flt_rows("1", True),    "flt"),
         PageSpec(1, 4, "B FLT2",   "b_flt2",   "B", "EXCITER 2 FILTER", "STATE-VARIABLE LP / BP / HP · ENVELOPE",   make_flt_rows("2", True),    "flt"),
         PageSpec(1, 5, "B OUTF",   "b_outf",   "B", "OUTPUT FILTER",    "POST-RESONATOR FILTER · ENVELOPE",         make_flt_rows("Out", True),  "flt"),
-        # F3 RESON (fnKeyIndex 2)
+        # F3 RESON (fnKeyIndex 2) — signal flow: RESON -> TUBE & BBD CHIP -> OUT
         PageSpec(2, 0, "A RESON",  "a_reson",  "A", "BBD RESONATOR",    "BUCKET BRIGADE LOOP · DAMPING · BLENDER",  make_reson_rows(),           "reson"),
-        PageSpec(2, 1, "A OUT",    "a_out",    "A", "LANE OUTPUT",      "MIX · FX SENDS · OUTPUT AMP ENVELOPE",     make_out_rows(False),        "out"),
-        PageSpec(2, 2, "B RESON",  "b_reson",  "B", "BBD RESONATOR",    "BUCKET BRIGADE LOOP · DAMPING · BLENDER",  make_reson_rows(),           "reson"),
-        PageSpec(2, 3, "B OUT",    "b_out",    "B", "LANE OUTPUT",      "MIX · FX SENDS · OUTPUT AMP ENVELOPE",     make_out_rows(True),         "out"),
+        PageSpec(2, 1, "A TUBE",   "a_tube",   "A", "TUBE AMP & CHIP",  "CASCADED PREAMP · EQ · POWER AMP · SILICON", make_tube_rows(),          "tube"),
+        PageSpec(2, 2, "A OUT",    "a_out",    "A", "LANE OUTPUT",      "MIX · FX SENDS · OUTPUT AMP ENVELOPE",     make_out_rows(False),        "out"),
+        PageSpec(2, 3, "B RESON",  "b_reson",  "B", "BBD RESONATOR",    "BUCKET BRIGADE LOOP · DAMPING · BLENDER",  make_reson_rows(),           "reson"),
+        PageSpec(2, 4, "B TUBE",   "b_tube",   "B", "TUBE AMP & CHIP",  "CASCADED PREAMP · EQ · POWER AMP · SILICON", make_tube_rows(),          "tube"),
+        PageSpec(2, 5, "B OUT",    "b_out",    "B", "LANE OUTPUT",      "MIX · FX SENDS · OUTPUT AMP ENVELOPE",     make_out_rows(True),         "out"),
         # F4 MOD (fnKeyIndex 3)
         PageSpec(3, 0, "A LFO",    "a_lfo",    "A", "LFO & DIRECT MOD", "DUAL LFOS · PITCH / FILTER · AFTERTOUCH",  make_lfo_rows(),             "lfo"),
         PageSpec(3, 1, "A MTX1",   "a_mtx1",   "A", "MOD MATRIX 1-4",   "SOURCE  >  TARGET  x  DEPTH ROUTING",      make_mtx_rows(1),            "mtx1"),
@@ -1140,10 +1151,9 @@ def build_all_pages():
         PageSpec(3, 3, "B LFO",    "b_lfo",    "B", "LFO & DIRECT MOD", "DUAL LFOS · PITCH / FILTER · AFTERTOUCH",  make_lfo_rows(),             "lfo"),
         PageSpec(3, 4, "B MTX1",   "b_mtx1",   "B", "MOD MATRIX 1-4",   "SOURCE  >  TARGET  x  DEPTH ROUTING",      make_mtx_rows(1),            "mtx1"),
         PageSpec(3, 5, "B MTX2",   "b_mtx2",   "B", "MOD MATRIX 5-8",   "SOURCE  >  TARGET  x  DEPTH ROUTING",      make_mtx_rows(5),            "mtx2"),
-        # F5 VOICE (fnKeyIndex 4)
-        PageSpec(4, 0, "A VOICE",  "a_voice",  "A", "VOICE & UNISON",   "POLYPHONY · ALLOCATION · GLIDE · ANALOG",  make_voice_rows(),           "voice"),
-        PageSpec(4, 1, "B VOICE",  "b_voice",  "B", "VOICE & UNISON",   "POLYPHONY · ALLOCATION · GLIDE · ANALOG",  make_voice_rows(),           "voice"),
-        PageSpec(4, 2, "LANES",    "lanes",    "GLOBAL", "DUAL-LANE ROUTING", "LAYER / SPLIT / CHANNEL · MASTER BUS", make_lanes_rows(),           "lanes"),
+        # F5 VOICE (fnKeyIndex 4) — 16 voices per lane + dual-lane routing & quick mute
+        PageSpec(4, 0, "A VOICE",  "a_voice",  "A", "VOICE & LANES",    "16-VOICE POLY · UNISON · LAYER / SPLIT / CH", make_voice_rows(False)),
+        PageSpec(4, 1, "B VOICE",  "b_voice",  "B", "VOICE & MUTE",     "16-VOICE POLY · UNISON · LANE MUTE · MASTER", make_voice_rows(True)),
         # F6 FX (fnKeyIndex 5)
         PageSpec(5, 0, "CHORUS",   "chorus",   "GLOBAL", "BBD CHORUS",       "GLOBAL BUCKET-BRIGADE MODULATED CHORUS", make_chorus_rows(),         "chorus"),
         PageSpec(5, 1, "DELAY",    "delay",    "GLOBAL", "BBD DELAY",        "GLOBAL BUCKET-BRIGADE ECHO · TONE · WOW", make_delay_rows(),         "delay"),
@@ -1158,6 +1168,8 @@ def build_all_pages():
 def resolve_param_name(page, raw_name):
     if raw_name is None:
         return None
+    if raw_name.startswith("@"):
+        return raw_name[1:]
     if page.lane in ("A", "B"):
         return f"{page.lane} {raw_name}"
     return raw_name
@@ -1349,13 +1361,23 @@ def draw_page_artwork(base, page, sprites, lane_accent):
             ("CHANNEL :", "MIDI Channel 1 plays Lane A, MIDI Channel 2 plays Lane B (for dual-track sequencing)"),
         ], accent=RGB_COPPER)
 
+    elif page.artwork == "tube":
+        box = (SLOT_X[3], SLOT_Y[2], SLOT_X[3] + SLOT_W, SLOT_Y[2] + SLOT_H)
+        draw_info_plaque(base, copper2, box, "TUBE & BBD SILICON", [
+            ("PRE/AMP :", "2x ADAA + Edison bulb"),
+            ("ROW 4   :", "Chip · Stages · NE570"),
+        ], accent=lane_accent)
+
     elif page.artwork == "chorus":
-        box = (SLOT_X[0], SLOT_Y[3], SLOT_X[3] + SLOT_W, SLOT_Y[3] + SLOT_H)
-        draw_bbd_conduit_banner(base, sprites, box, "GLOBAL BBD STEREO CHORUS")
+        box = (SLOT_X[2], SLOT_Y[2], SLOT_X[3] + SLOT_W, SLOT_Y[2] + SLOT_H)
+        draw_bbd_conduit_banner(base, sprites, box, "BBD STEREO CHORUS")
 
     elif page.artwork == "delay":
-        box = (SLOT_X[0], SLOT_Y[3], SLOT_X[3] + SLOT_W, SLOT_Y[3] + SLOT_H)
-        draw_bbd_conduit_banner(base, sprites, box, "GLOBAL BBD DELAY LINE")
+        box = (SLOT_X[3], SLOT_Y[2], SLOT_X[3] + SLOT_W, SLOT_Y[2] + SLOT_H)
+        draw_info_plaque(base, copper2, box, "BBD DELAY LINE", [
+            ("ROW 4 :", "Silicon chip · Stages · Bleed"),
+            ("MODES :", "Tap FX again for DLY MODE"),
+        ], accent=RGB_COPPER)
 
     elif page.artwork == "dlymode":
         box = (SLOT_X[0], SLOT_Y[2], SLOT_X[3] + SLOT_W, SLOT_Y[3] + SLOT_H)

@@ -61,16 +61,35 @@ inline std::vector<Section> excSections()
         s.group = 5; s.gpage = pg; s.gtabs = "CARDS|UNISON";
         return s;
     };
-    // BBD DELAY (FX page, absolute ids; group 6): ECHO the delay itself, MODE (multi-tap ...), VCA its return (duck, swell)
+    // BBD DELAY (FX page, absolute ids; group 6): ECHO, MODE, VCA (duck/swell), CHIP (v1.0 chip bench)
     auto dly = [](int pg) {
         Section s{ "BBD DELAY", { 0.40, 0.55, 0.95 }, {}, 1, E::kDlOn, 1 };
         switch (pg)
         {
             case 0: s.ids = { E::kDlOn, E::kDlLow, E::kDlHigh, E::kDlSync, E::kDlTime, E::kDlDiv, E::kDlFb, E::kDlTone, E::kDlMod, E::kDlPing, E::kDlRet }; break;
             case 1: s.ids = { E::kDlMode, E::kDlTaps, E::kDlSpread, E::kDlRamp, E::kDlSlap }; break;
-            default: s.ids = { E::kDlDuck, E::kDlDuckRel, E::kDlSwell }; break;
+            case 2: s.ids = { E::kDlDuck, E::kDlDuckRel, E::kDlSwell }; break;
+            default: s.ids = { E::kDlChip, E::kDlStages, E::kDlComp, E::kDlBleed }; break;
         }
-        s.group = 6; s.gpage = pg; s.gtabs = "ECHO|MODE|VCA";
+        s.group = 6; s.gpage = pg; s.gtabs = "ECHO|MODE|VCA|CHIP";
+        return s;
+    };
+    // BBD RESONATOR (lane page, group 10): MAIN = 8 core loop controls (Hiss moved to CHIP), CHIP = silicon bench,
+    // TUBE = 9-control cascaded Preamp (with live VU gauge + 3-band EQ) & Power Amp / Edison Bulb stage!
+    auto resPage = [](int pg) {
+        Section s{ "BBD RESONATOR", { 0.25, 0.80, 0.78 }, {}, 2 };
+        if (pg == 0)      s.ids = { E::kInCut, E::kResTune, E::kResFine, E::kFeedback, E::kFbTrack, E::kPolarity, E::kStages, E::kRelDamp };
+        else if (pg == 1) s.ids = { E::kBbdChip, E::kStages, E::kBbdComp, E::kBbdBleed, E::kHiss };
+        else              s.ids = { E::kPreTube, E::kPreDrive, E::kTubeBass, E::kTubeMid, E::kTubeTreble, E::kAmpTube, E::kAmpDrive, E::kTubePres, E::kTubeSag };
+        s.group = 10; s.gpage = pg; s.gtabs = "MAIN|CHIP|TUBE";
+        return s;
+    };
+    // BBD CHORUS (FX page, group 11): MAIN = chorus controls, CHIP = v1.0 BBD chip bench
+    auto chPage = [](int pg) {
+        Section s{ "BBD CHORUS", { 0.30, 0.78, 0.85 }, {}, 0, E::kChOn, 1 };
+        s.ids = pg == 0 ? std::vector<int>{ E::kChOn, E::kChLow, E::kChHigh, E::kChRate, E::kChDepth, E::kChTime, E::kChFb, E::kChRet }
+                        : std::vector<int>{ E::kChChip, E::kChStages, E::kChComp, E::kChBleed };
+        s.group = 11; s.gpage = pg; s.gtabs = "MAIN|CHIP";
         return s;
     };
     // CAULDRON (FX page, group 9): BOIL = the grains, MORE = pitch / spread / colour / return + its own sends,
@@ -83,29 +102,30 @@ inline std::vector<Section> excSections()
         s.group = 9; s.gpage = pg; s.gtabs = "BOIL|MORE|HARMONY";   // (6 cells each: the box keeps its width)
         return s;
     };
-    // EXCITER x: OSC = the oscillator, noise and input (page 0); WAVE = the shape again with WARP / SYNC / FOLD
-    // (page 1; EXCITER 2 keeps its on switch there). Groups 7 / 8
+    // EXCITER x: OSC = on/off valve + oscillator & noise (page 0); WAVE = on/off + shape + WARP / SYNC / FOLD (page 1);
+    // GRAIN = granular stage (page 2); EXCITER 1 also has EXT (page 3: Ext In gauge + room for future ext controls). Groups 7 / 8
     auto exPage = [&](int x, int pg) {
-        Section s = x == 0 ? exc("EXCITER 1", { 0.93, 0.62, 0.25 }, {}, 0, -1) : exc("EXCITER 2", { 0.95, 0.50, 0.30 }, {}, 1, E::kEx2On);
-        if (x == 0) s.ids = pg == 0 ? std::vector<int>{ E::kExcShape, E::kExcTune, E::kExcFine, E::kExcNoise, E::kNoiseRate, E::kExcExt }
-                          : pg == 1 ? std::vector<int>{ E::kExcShape, E::kExWarp, E::kExSync, E::kExFold }
-                                    : std::vector<int>{ E::kGrMix, E::kGrSize, E::kGrDens, E::kGrSpread, E::kGrPitch, E::kGrFreeze };   // (v0.9 test: GRAIN, by Claude with Eugene's OK; Position / Scan: automation only (Eugene: they only told on plucks), 6 cells fit)
+        Section s = x == 0 ? exc("EXCITER 1", { 0.93, 0.62, 0.25 }, {}, 0, E::kEx1On) : exc("EXCITER 2", { 0.95, 0.50, 0.30 }, {}, 1, E::kEx2On);
+        if (x == 0) s.ids = pg == 0 ? std::vector<int>{ E::kEx1On, E::kExcShape, E::kExcTune, E::kExcFine, E::kExcNoise, E::kNoiseRate }
+                          : pg == 1 ? std::vector<int>{ E::kEx1On, E::kExcShape, E::kExWarp, E::kExSync, E::kExFold }
+                          : pg == 2 ? std::vector<int>{ E::kGrMix, E::kGrSize, E::kGrDens, E::kGrSpread, E::kGrPitch, E::kGrFreeze }
+                                    : std::vector<int>{ E::kExcExt };
         else s.ids = pg == 0 ? std::vector<int>{ E::kEx2On, E::kEx2Shape, E::kEx2Tune, E::kEx2Fine, E::kEx2Noise, E::kEx2NoiseRate }
                              : pg == 1 ? std::vector<int>{ E::kEx2On, E::kEx2Shape, E::kEx2Warp, E::kEx2Sync, E::kEx2Fold }
                                        : std::vector<int>{ E::kGr2Mix, E::kGr2Size, E::kGr2Dens, E::kGr2Spread, E::kGr2Pitch, E::kGr2Freeze };   // (GRAIN 2, Eugene 2026-12-10)
-        if (x == 0 && pg == 0) { s.meterRight = 3; s.meterLabel = "IN"; }   // the audio input arriving (before EXT IN), beside EXT IN
-        s.group = 7 + x; s.gpage = pg; s.gtabs = "OSC|WAVE|GRAIN";
+        if (x == 0 && pg == 3) { s.meterRight = 3; s.meterLabel = "IN"; }   // the audio input arriving (before EXT IN), beside EXT IN
+        s.group = 7 + x; s.gpage = pg; s.gtabs = x == 0 ? "OSC|WAVE|GRAIN|EXT" : "OSC|WAVE|GRAIN";
         return s;
     };
     std::vector<Section> v = {
         // each exciter: EXCITER -> ENVELOPE (AMP / FILTER) -> FILTER (2 pages) ... both rows lead into the BLENDER
-        exPage(0, 0), exPage(0, 1), exPage(0, 2),
-        env(0, 0, -1, 2), env(0, 1, -1, 3), flt(0, 0, -1, 0), flt(0, 1, -1, 1),
+        exPage(0, 0), exPage(0, 1), exPage(0, 2), exPage(0, 3),
+        env(0, 0, E::kEx1On, 2), env(0, 1, E::kEx1On, 3), flt(0, 0, E::kEx1On, 0), flt(0, 1, E::kEx1On, 1),
         exPage(1, 0), exPage(1, 1), exPage(1, 2),
         env(1, 0, E::kEx2On, 6), env(1, 1, E::kEx2On, 7), flt(1, 0, E::kEx2On, 4), flt(1, 1, E::kEx2On, 5),
         blender(),
         bbdIn(),
-        { "BBD RESONATOR", { 0.25, 0.80, 0.78 }, { E::kInCut, E::kResTune, E::kResFine, E::kFeedback, E::kFbTrack, E::kPolarity, E::kStages, E::kHiss, E::kRelDamp }, 2 },
+        resPage(0), resPage(1), resPage(2),
         { "FEEDBACK",      { 0.35, 0.60, 0.95 }, { E::kFbCut, E::kDrive }, 2 },
         out(0), out(1), out(2), out(3), out(4),
         { "MODULATION",    { 0.70, 0.50, 0.95 }, { kSrcId(1), E::kLfoRate, kSrcId(2), E::kLfo2Rate, kSrcGrid }, 3 },
@@ -116,10 +136,10 @@ inline std::vector<Section> excSections()
         // 2026-12-09: lanes -> CAULDRON (an INSERT: "Cauldron Mix") -> its RETURN + its own sends -> chorus / delay;
         // chorus / delay returns can feed it back. Digital skin: drawFxRouting() draws exactly that.
         { "LANE A SENDS",  { 0.93, 0.62, 0.25 }, { E::laneIndex(0, E::kSendCh), E::laneIndex(0, E::kSendDl), E::laneIndex(0, E::kSendCa) }, 0, -1, 1 },
-        { "BBD CHORUS",    { 0.30, 0.78, 0.85 }, { E::kChOn, E::kChLow, E::kChHigh, E::kChRate, E::kChDepth, E::kChTime, E::kChFb, E::kChRet }, 0, E::kChOn, 1 },
+        chPage(0), chPage(1),
         { "CHORUS OUT",    { 0.55, 0.60, 0.70 }, { E::kChToDl, E::kChToCa }, 0, -1, 1 },
         { "LANE B SENDS",  { 0.93, 0.62, 0.25 }, { E::laneIndex(1, E::kSendCh), E::laneIndex(1, E::kSendDl), E::laneIndex(1, E::kSendCa) }, 1, -1, 1 },
-        dly(0), dly(1), dly(2),
+        dly(0), dly(1), dly(2), dly(3),
         { "DELAY OUT",     { 0.95, 0.56, 0.22 }, { E::kDlToCa }, 1, -1, 1 },
         { "FLAME",         { 0.96, 0.50, 0.18 }, { E::kCaFlame }, 2, E::kCaOn, 1, -1, false, -1, 0, nullptr, 1, -1, -1, nullptr, false, 112.0, true },
         caPage(0), caPage(1), caPage(2),
@@ -153,12 +173,14 @@ inline std::vector<Section> excSections()
 inline Frame excFrame()
 {
     Frame f;
-    f.lanes = ExciteBBD::kLanes; f.laneParams = ExciteBBD::kLaneParams; f.voicesId = ExciteBBD::kVoices;
+    f.lanes = ExciteBBD::kLanes; f.laneParams = ExciteBBD::kLaneParams; f.voicesId = ExciteBBD::kVoices; f.laneMuteId = ExciteBBD::kLaneMute;
     f.headerIds = { ExciteBBD::kMode, ExciteBBD::kSplit, ExciteBBD::kSplitFade, ExciteBBD::kMaster, ExciteBBD::kSkin, ExciteBBD::kQuality };
     f.modeId = ExciteBBD::kMode; f.splitId = ExciteBBD::kSplit; f.splitFadeId = ExciteBBD::kSplitFade;
     f.qualityId = ExciteBBD::kQuality; f.skinId = ExciteBBD::kSkin;
     f.feedbackId = ExciteBBD::kFeedback; f.stagesId = ExciteBBD::kStages;
+    f.chStagesId = ExciteBBD::kChStages; f.dlStagesId = ExciteBBD::kDlStages;
     f.heatId = ExciteBBD::kHeat; f.colorId = ExciteBBD::kColor; f.extInId = ExciteBBD::kExcExt;
+    f.preDriveId = ExciteBBD::kPreDrive; f.ampDriveId = ExciteBBD::kAmpDrive;
     f.caFlameId = ExciteBBD::kCaFlame; f.caDepthId = ExciteBBD::kCaDepth;
     f.caLidId = ExciteBBD::kCaLid; f.caOnId = ExciteBBD::kCaOn;
     {   // the delay MODE's own settings dim in the other modes (Echo 0, Multi-Tap 1, Pitch Ramp 2, Slap 3); SLAP has its
@@ -170,7 +192,8 @@ inline Frame excFrame()
     }
     f.pages = { { "LANE FX", false }, { "MASTER", false }, { "MOD", true } };
     f.diceExcludeGlobal = { ExciteBBD::kMaster, ExciteBBD::kQuality, ExciteBBD::kSkin, ExciteBBD::kSplit, ExciteBBD::kSplitFade };
-    f.diceExcludeLane   = { ExciteBBD::kVoices, ExciteBBD::kExcExt, ExciteBBD::kAmpOn, ExciteBBD::kBlend };
+    f.diceExcludeLane   = { ExciteBBD::kVoices, ExciteBBD::kKeepLow, ExciteBBD::kEx1On, ExciteBBD::kLaneMute, ExciteBBD::kExcExt, ExciteBBD::kAmpOn, ExciteBBD::kBlend };
+    f.diceDefaultLane   = { ExciteBBD::kLevel };                  // OUTPUT/MIX Level Out always defaults to -6.0 dB on Dice rolls
     f.modFirst = ExciteBBD::kMod0; f.modEnd = ExciteBBD::kModEnd;
     f.swaps = { { ExciteBBD::kLfoRate, ExciteBBD::kLfoDiv, ExciteBBD::kLfoMode, 2 }, { ExciteBBD::kLfo2Rate, ExciteBBD::kLfo2Div, ExciteBBD::kLfo2Mode, 2 } };
     f.faderMeters = { { ExciteBBD::kExcLevel, 0 }, { ExciteBBD::kEx2Level, 1 } };
@@ -244,7 +267,12 @@ inline EditorHost bindEngine(ExciteBBD* e, std::function<void(int, float)> setNo
     h.bipolar = [e](int i) { const mpc::Param& q = e->param(i); return q.min < 0.0f && q.max > 0.0f; };
     h.isPercent = [e](int i) {
         if (i == E::kDlSwell) return false;
-        if (i < 2 * E::kLaneParams && (i % E::kLaneParams) == E::kRelDamp) return false;
+        if (i < 2 * E::kLaneParams)
+        {
+            const int k = i % E::kLaneParams;
+            if (k == E::kRelDamp) return false;
+            if (k == E::kTubeBass || k == E::kTubeMid || k == E::kTubeTreble) return true; // red spoked valves for 3-band EQ
+        }
         return e->param(i).unit == "%";
     };
     h.modSlotSrc = [e](int lane, int slot) {

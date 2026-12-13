@@ -3,7 +3,7 @@
 Eugene's decisions (2026-12-08): lane B is a FULL MIRROR of lane A (as sub-pages), the MPC shows 8 of the 16 mod
 slots, and the look is the skin agent's call (steampunk family; the SDK kit generator is fine for a first device test).
 
-## MPC constraints (from ../Sixteen04/sdk/docs/ui-guide.md, ui-reference.md)
+## MPC constraints (from external/mpc-sdk/docs/ui-guide.md, ui-reference.md)
 - Screen 1280 x 800; a page (tab) uses 1280 x 628. Pages sit on function keys; pressing the same key again cycles its
   sub-tabs. Limits: **32 tabs in total (sub-tabs count)**, **8 sub-tabs per key**, tab names <= 8 characters.
 - 16 Q-Link knobs per tab, in blocks of 4. **Q-Links.json maps each knob to a fixed parameter per (Tab, SubTab)**: one
@@ -12,8 +12,7 @@ slots, and the look is the skin agent's call (steampunk family; the SDK kit gene
 - This spec uses `"qlinkGroups": "rows"` (Bank Direction "RowTopDown"): each row of 4 is one knob block / focus box.
 - `tools/gen_ui.py` puts each page on its own function key (SubTab 1, no sub-tabs). For the key / sub-tab structure
   below either post-process its TUI.json (fnKeyIndex / fnKeySubIndex) and Q-Links.json (Tab / SubTab), or write the skin by
-  hand in `ExciteBBD/skins/` (build.py then copies it verbatim and skips the generator) - as Sixteen04 does
-  (`../Sixteen04/tools/make_skin04.py`).
+  hand in `ExciteBBD/skins/` (build.py then copies it verbatim and skips the generator). See `tools/make_mpc_skin.py`.
 - Parameters are referenced by NAME in ui.json. Every lane parameter is "A <name>" / "B <name>" (ids `x` / `b_x`), so
   lane B pages are lane A's with the prefix swapped. Globals have no prefix.
 
@@ -113,16 +112,16 @@ Attack, Decay, Release, Rel Damp
 
 ## Rules for whoever builds it
 - Parameters are append-only: never rename ids or reorder. The MPC build must compile without EXCITEBBD_DESKTOP /
-  EXCITEBBD_HQ, C++17 (build.py uses -std=c++17).
-- Build + check from ../Sixteen04/sdk: `python3 tools/build.py "<ExciteBBD path>"` (0 errors, 0 warnings; it validates
-  the skin: handles in range, Q-Link rectangles), then `.sdk-tools/host_sim "<ExciteBBD>/build/native/excitebbd.so" test
+  EXCITEBBD_HQ, C++20 (mpc-build.json).
+- Build + check from external/mpc-sdk: `python3 tools/build.py "<ExciteBBD path>"` (0 errors, 0 warnings; it validates
+  the skin: handles in range, Q-Link rectangles), then `.sdk-tools/host_sim "<ExciteBBD>/build/native/bbrigadier.so" test
   --seconds 4 --notes 48,52,55,60 --block 128` (all PASS).
 - Deploy only with Eugene's explicit yes (see CLAUDE.md "MPC BUILD").
 
 ## Plugin list image (browser image)
 - `skins/browser_images/soundsmode.png`, PNG **270 x 110 px**, name exactly `soundsmode.png`. The build copies it to
   `Plugin Skins/browser_images/`, and the MPC shows it in the plugin browser. Nothing references it in TUI.json.
-- Found in OpenMPC's Plugin Manager; confirmed 2026-12-09 (shows in the MPC browser). Details: `../Sixteen04/docs/MPC_BROWSER_IMAGE.md`.
+- Found in OpenMPC's Plugin Manager; confirmed 2026-12-09 (shows in the MPC browser).
 
 ## Change for the skin agent (2026-12-09): AMP AMOUNT replaces the AMP ENV switch
 - New lane param `aamt` (E::kAmpAmt, "Amp Amount", 0..100 %), appended at the end of the lane block.

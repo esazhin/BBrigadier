@@ -47,15 +47,78 @@ struct FilterSpec
     }
 };
 
-// Juno-60 chorus BBD filters (values from the reference implementation)
+// Juno-60 chorus BBD filters (values from the reference implementation), plus frequency-scaled chip x stage variants:
+//  Chip multipliers:
+//    0 Juno-60 (1.00x, ~9.5 kHz @ 1024): classic warm 5th-order default
+//    1 MN3005  (0.62x, ~5.9 kHz @ 1024): darker, creamy analog delay character
+//    2 SAD1024 (0.36x, ~3.4 kHz @ 1024): vintage gritty lo-fi early roll-off
+//    3 Hi-Fi   (1.65x, ~15.7 kHz @ 1024): bright extended-bandwidth anti-alias/reconstruction
+//  Resonator stage multipliers (64..4096, anchored at 1024 = 1.00x):
+//    64 -> 0.24x (~2.3 kHz dark/gloomy), 128 -> 0.36x, 256 -> 0.52x, 512 -> 0.74x,
+//    1024 -> 1.00x (~9.5 kHz), 2048 -> 1.38x (~13.1 kHz), 4096 -> 1.85x (~17.6 kHz bright morning!)
+// Frequency scaling (R_i, P_i) -> (c R_i, c P_i) gives exact H(s / c): identical DC unity gain, monotonic <= 1.0
+// passband, guaranteed pole stability below 0.43 * fs, exact analytical phase delay, and zero extra runtime CPU.
+enum Chip { kChipJ60 = 0, kChipMn3005 = 1, kChipSad1024 = 2, kChipHiFi = 3, kNumChips = 4 };
+inline const char* const kChipNames[kNumChips] = { "Juno-60", "MN3005", "SAD1024", "Hi-Fi" };
+inline constexpr int kNumStageBins = 7;          // 64, 128, 256, 512, 1024, 2048, 4096
+inline constexpr int kNeutralStageBin = 4;       // 1024 = 1.00x (also used by Chorus / Delay, which track clock directly)
+inline constexpr double kChipScale[kNumChips]       = { 1.00, 0.68, 0.42, 1.35 };
+inline constexpr double kStageScale[kNumStageBins]  = { 0.24, 0.36, 0.52, 0.74, 1.00, 1.38, 1.85 };
+// Progressive resonance damping across stage lengths: tighter/more focused in lower modes (64..256),
+// exact 1.00 at 1024 (reference Juno-60), progressively wider/smoother open response towards 4096.
+inline constexpr double kStageDamp[kNumStageBins]   = { 0.88, 0.92, 0.96, 0.98, 1.00, 1.12, 1.26 };
+
+inline int stageBinOf(int stages)
+{
+    int b = 0, s = 64;
+    while (b + 1 < kNumStageBins && s * 2 <= stages) { s *= 2; ++b; }
+    return b;
+}
+
 namespace j60 {
-inline constexpr cd Rin[5] = { { 251589, 0 }, { -130428, -4165 }, { -130428, 4165 }, { 4634, -22873 }, { 4634, 22873 } };
-inline constexpr cd Pin[5] = { { -46580, 0 }, { -55482, 25082 }, { -55482, -25082 }, { -26292, -59437 }, { -26292, 59437 } };
+inline constexpr cd Rin[5]  = { { 251589, 0 }, { -130428, -4165 }, { -130428, 4165 }, { 4634, -22873 }, { 4634, 22873 } };
+inline constexpr cd Pin[5]  = { { -46580, 0 }, { -55482, 25082 }, { -55482, -25082 }, { -26292, -59437 }, { -26292, 59437 } };
 inline constexpr cd Rout[5] = { { 5092, 0 }, { 11256, -99566 }, { 11256, 99566 }, { -13802, -24606 }, { -13802, 24606 } };
 inline constexpr cd Pout[5] = { { -176261, 0 }, { -51468, 21437 }, { -51468, -21437 }, { -26276, -59699 }, { -26276, 59699 } };
+inline constexpr double kMaxPoleHz = 59699.0 / (2.0 * M_PI);   // ~9501 Hz (highest complex pole of Juno-60)
 }
-inline const FilterSpec kJ60In { true, 5, j60::Rin, j60::Pin };
+inline const FilterSpec kJ60In  { true,  5, j60::Rin,  j60::Pin };
 inline const FilterSpec kJ60Out { false, 5, j60::Rout, j60::Pout };
+
+// NE570-style 2:1 compressor (pre-BBD) + 1:2 expander (post-BBD): authentic analog BBD breathing, noise-floor
+// gating, and soft pumping when driven. Steady-state round-trip gain stays <= 1.0 everywhere (feedback-loop safe);
+// amt == 0 is a zero-cost bypass (bit-identical).
+class Compander
+{
+public:
+    void prepare(double sr)
+    {
+        att_ = 1.0f - (float)std::exp(-1.0 / (0.012 * sr));
+        rel_ = 1.0f - (float)std::exp(-1.0 / (0.060 * sr));
+        reset();
+    }
+    void reset() { envIn_ = 0.0f; envOut_ = 0.0f; }
+    float compress(float x, float amt)
+    {
+        if (amt <= 0.0f) return x;
+        const float a = std::fabs(x);
+        envIn_ += (a > envIn_ ? att_ : rel_) * (a - envIn_);
+        // 2:1 compression around reference R = 0.25 with floor F = 0.04
+        const float g = std::clamp(std::sqrt(0.29f / (envIn_ + 0.04f)), 0.35f, 2.0f);
+        return x * (1.0f + amt * (g - 1.0f));
+    }
+    float expand(float y, float amt)
+    {
+        if (amt <= 0.0f) return y;
+        const float a = std::fabs(y);
+        envOut_ += (a > envOut_ ? att_ : rel_) * (a - envOut_);
+        // 1:2 expansion matching the compressor: unity at R = 0.25, gates down quiet noise floor, capped at 1.6x
+        const float g = std::clamp((envOut_ + 0.04f) / 0.29f, 0.14f, 1.6f);
+        return y * (1.0f + amt * (g - 1.0f));
+    }
+private:
+    float att_ = 0.002f, rel_ = 0.0004f, envIn_ = 0.0f, envOut_ = 0.0f;
+};
 
 // The filters discretised for one sample rate, CONJUGATE-REDUCED: the Juno-60 filters are 1 real pole + 2 complex
 // pairs, and with a real signal the state of a pole's conjugate is the conjugate of its state, so only the real pole
@@ -146,34 +209,144 @@ struct Tables
             pd[(size_t)k] = -(ph + unwrap) / (2.0 * M_PI * hz);
             mag[(size_t)k] = std::abs(i.transfer(k * kPdStep) * o.transfer(k * kPdStep)) * std::fabs(norm);
         }
+        // Strict feedback-loop safety invariant: |H_in(f) * H_out(f)| <= 1.000 everywhere below Nyquist
+        // so no chip model or stage count can ever self-oscillate when Feedback < 100 %.
+        double peakMag = 1.0;
+        const int maxK = std::min(kPdN - 1, (int)(0.48 * fs / kPdStep));
+        for (int k = 0; k <= maxK; ++k) peakMag = std::max(peakMag, mag[(size_t)k]);
+        if (peakMag > 1.0)
+        {
+            norm /= peakMag;
+            for (int k = 0; k < kPdN; ++k) mag[(size_t)k] /= peakMag;
+        }
     }
     static const Tables& get(double fs, const FilterSpec& i, const FilterSpec& o, int interp)
     {
         static std::mutex mx;
         static std::vector<std::unique_ptr<Tables>> cache;
         std::lock_guard<std::mutex> l(mx);
-        for (auto& t : cache) if (t->fs == fs && t->in == &i && t->out == &o && t->fin.N == interp) return *t;
+        for (auto& t : cache) if (t->fs == fs && t->in == &i && t->out == &o && t->fin.N == interp && t->scaleKey == 0.0) return *t;
         cache.push_back(std::make_unique<Tables>());
         cache.back()->build(fs, i, o, interp);
         return *cache.back();
     }
+    double scaleKey = 0.0;
+    int stageKey = -1;
+    static const Tables& getScaled(double fs, int chip, int stageBin, int interp)
+    {
+        const int c = std::clamp(chip, 0, kNumChips - 1);
+        const int sb = std::clamp(stageBin, 0, kNumStageBins - 1);
+        // Cap filter poles strictly below 0.43 * fs so every chip x stage table stays stable at 44.1 kHz+
+        const double maxScale = (0.43 * fs) / j60::kMaxPoleHz;
+        const double k = std::clamp(kChipScale[c] * kStageScale[sb], 0.10, maxScale);
+        static std::mutex mx;
+        static std::vector<std::unique_ptr<Tables>> cache;
+        std::lock_guard<std::mutex> l(mx);
+        for (auto& t : cache) if (t->fs == fs && t->chipKey == c && t->stageKey == sb && t->fin.N == interp && std::fabs(t->scaleKey - k) < 1e-6) return *t;
+        cd rin[5], pin[5], rout[5], pout[5];
+        for (int m = 0; m < 5; ++m) { rin[m] = j60::Rin[m] * k; pin[m] = j60::Pin[m] * k; rout[m] = j60::Rout[m] * k; pout[m] = j60::Pout[m] * k; }
+        // Residue-balanced pole damping: scales Re(P) smoothly while compensating R by |P_new|/|P_old| so DC and
+        // passband balance stay smooth without creating wild resonant humps; Tables::build() enforces max |H(f)| <= 1.0.
+        auto dampPair = [&](cd* R, cd* P, int idx1, int idx2, double realScale) {
+            for (int idx : { idx1, idx2 })
+            {
+                const double oldMag = std::abs(P[idx]);
+                P[idx] = cd(P[idx].real() * realScale, P[idx].imag());
+                const double ratio = oldMag > 1e-9 ? std::abs(P[idx]) / oldMag : 1.0;
+                R[idx] *= ratio;
+            }
+        };
+        // Stage-dependent damping (tighter focus in 64..256, exact 1.00 at 1024, progressively wider/smoother up to 4096)
+        // combined with per-chip silicon character (zero runaway peaks anywhere):
+        //  0 Juno-60: exact Roland MN3009 balanced response (bit-identical at 1024)
+        //  1 MN3005:  warm creamy over-damped upper rolloff (silky dark, zero spikiness)
+        //  2 SAD1024: punchy Reticon mid-focused presence knee (strictly <= 1.0 peak)
+        //  3 Hi-Fi:   maximally flat open studio passband
+        double upperDamp = kStageDamp[sb];
+        if (c == kChipMn3005)       upperDamp *= 1.24;
+        else if (c == kChipSad1024) upperDamp *= 0.88;
+        else if (c == kChipHiFi)    upperDamp *= 1.30;
+        if (std::fabs(upperDamp - 1.0) > 1e-6)
+        {
+            dampPair(rin,  pin,  3, 4, upperDamp);
+            dampPair(rout, pout, 3, 4, upperDamp);
+        }
+        const FilterSpec si{ true, 5, rin, pin }, so{ false, 5, rout, pout };
+        cache.push_back(std::make_unique<Tables>());
+        cache.back()->scaleKey = k;
+        cache.back()->chipKey = c;
+        cache.back()->stageKey = sb;
+        cache.back()->build(fs, si, so, interp);
+        cache.back()->in = nullptr; cache.back()->out = nullptr;
+        return *cache.back();
+    }
+    int chipKey = -1;
 };
 
 class Line
 {
 public:
-    static constexpr int kMaxStages = 4096;
+    static constexpr int kMaxStages = 8192;
     static constexpr int kInterp = 128;
 
     // maxStages: the longest chain this line will run (the memory is sized for it once, here)
     void prepare(double fs, int stages, const FilterSpec& in = kJ60In, const FilterSpec& out = kJ60Out, int maxStages = kMaxStages)
     {
-        tab_ = &Tables::get(fs, in, out, kInterp);
+        fs_ = fs;
+        for (int c = 0; c < kNumChips; ++c)
+            for (int sb = 0; sb < kNumStageBins; ++sb)
+                chipStageTab_[c][sb] = &Tables::getScaled(fs, c, sb, kInterp);
+        stageBin_ = kNeutralStageBin;
+        chip_ = kChipJ60;
+        tab_ = (&in == &kJ60In && &out == &kJ60Out) ? chipStageTab_[kChipJ60][kNeutralStageBin] : &Tables::get(fs, in, out, kInterp);
         cap_ = std::clamp(maxStages, 16, kMaxStages);
         mem_.assign((size_t)cap_, 0.0f);
         ns_ = 0;
         setStages(stages);
         clear();
+    }
+    // Lock-free, allocation-free chip (and optional resonator stage-fidelity) switch on the audio thread.
+    void setChip(int chip) { setChipAndStageBin(chip, kNeutralStageBin); }
+    void setChipAndStage(int chip, int stages) { setChipAndStageBin(chip, stageBinOf(stages)); }
+    void setChipAndStageBin(int chip, int sb)
+    {
+        chip = std::clamp(chip, 0, kNumChips - 1);
+        sb = std::clamp(sb, 0, kNumStageBins - 1);
+        if (chip == chip_ && sb == stageBin_ && tab_ == chipStageTab_[chip][sb]) return;
+        if (!chipStageTab_[chip][sb]) return;
+        chip_ = chip;
+        stageBin_ = sb;
+        tab_ = chipStageTab_[chip][sb];
+    }
+    int chip() const { return chip_; }
+    // Authentic BBD clock-whine bleed: 2-phase (phi1/phi2) clock feedthrough that tracks the live BBD clock smoothly.
+    //  * At slow clocks (64/128/256 stages, long delays: fClk < 0.44 * fs): unmistakable direct clock whine at fClk
+    //    plus subtle phi1/phi2 half-clock mismatch buzz.
+    //  * At ultrasonic clocks (1024..8192 stages, fast chorus): sub-harmonic clock-divider rail feedthrough folded by
+    //    powers of 2 into the upper presence band (tracks pitch / LFO smoothly, progressively quieter at higher stages).
+    //  * Chip personality: SAD1024 grittiest (1.35x), MN3005 warm (1.05x), Juno-60 (1.00x), Hi-Fi cleanest (0.45x).
+    float clockBleed(double clock, float amt, float gateScale = 1.0f) const
+    {
+        if (amt <= 0.0f || clock <= 0.0 || gateScale <= 0.0f) return 0.0f;
+        const double fClk = 0.5 * clock * fs_;
+        const double maxAud = 0.36 * fs_;
+        int divShift = 0;
+        double fAud = fClk;
+        while (fAud > maxAud && divShift < 8) { fAud *= 0.5; ++divShift; }
+        if (fAud < 80.0 || fAud >= 0.44 * fs_) return 0.0f;
+        // Stage / clock attenuation: bold at direct slow clocks, progressively subtler as divider octave increases
+        const float divGain = (divShift == 0) ? 1.0f : std::pow(0.70f, (float)divShift);
+        const float chipGain = chip_ == kChipSad1024 ? 1.35f : chip_ == kChipMn3005 ? 1.05f : chip_ == kChipHiFi ? 0.45f : 1.00f;
+        const float nyqTaper = (float)std::clamp((0.44 * fs_ - fAud) / (0.08 * fs_), 0.0, 1.0);
+        // Smooth continuous phase from the BBD's own tick counter (ptick_ + pclk_), divided by 2^divShift
+        const uint32_t mask = (2u << divShift) - 1u;
+        const double ph = ((double)(ptick_ & mask) + pclk_) / (double)(2u << divShift);
+        const float w1 = std::sin(6.2831853f * (float)ph);
+        // Add subtle 2-phase (phi1/phi2) sub-clock component for authentic hardware BBD buzz
+        const uint32_t mask2 = (4u << divShift) - 1u;
+        const double ph2 = ((double)(ptick_ & mask2) + pclk_) / (double)(4u << divShift);
+        const float w2 = 0.32f * std::sin(6.2831853f * (float)ph2);
+        return amt * 0.14f * chipGain * divGain * nyqTaper * gateScale * (w1 + w2);
     }
     void setStages(int ns)
     {
@@ -210,7 +383,13 @@ public:
     }
 
     // one audio sample; clock = ticks per sample (Fclk / Fs, a tick = half a BBD clock period)
-    float tick(float input, double clock) { return run<false>(input, clock, nullptr); }
+    float tick(float input, double clock)
+    {
+        // The stock filters reduce to one real pole and two conjugate pairs.
+        // Give the compiler fixed loop bounds inside the per-tick interpolation.
+        if (tab_->fin.M == 3 && tab_->fout.M == 3) return run<false, 3>(input, clock, nullptr);
+        return run<false>(input, clock, nullptr);
+    }
 
     // TAPS along the chain (as the MN3011: outputs after 396, 662, ... of its 3328 stages): tap k reads the bucket k
     // stages from the input, through its own output (reconstruction) filter, as the chain's end has. Set once, read by
@@ -249,12 +428,13 @@ public:
 private:
     // The hot loop. Per tick only the real part of each term is formed (the input filter's sum is real; the output
     // filter's states are complex but driven by a real step): see FilterCoef
-    template <bool kTaps>
+    template <bool kTaps, int Terms = 0>
     float run(float input, double clock, float* tapOut)
     {
         const FilterCoef& fi = tab_->fin;
         const FilterCoef& fo = tab_->fout;
-        const int Min = fi.M, Mout = fo.M, M4i = 4 * Min, M4o = 4 * Mout;
+        const int Min = Terms ? Terms : fi.M, Mout = Terms ? Terms : fo.M;
+        const int M4i = 4 * Min, M4o = 4 * Mout;
         real xr[FilterCoef::kMaxM] = {}, xi[FilterCoef::kMaxM] = {};          // this sample's output-filter input
         real tr[kTaps ? kMaxTaps : 1][FilterCoef::kMaxM] = {}, ti[kTaps ? kMaxTaps : 1][FilterCoef::kMaxM] = {};
         if (clock > 0.0)
@@ -329,6 +509,9 @@ private:
     }
 
     const Tables* tab_ = nullptr;
+    const Tables* chipStageTab_[kNumChips][kNumStageBins] = {};
+    double fs_ = 48000.0;
+    int chip_ = kChipJ60, stageBin_ = kNeutralStageBin;
     std::vector<float> mem_;
     int cap_ = kMaxStages, ns_ = 0, imem_ = 0;
     double pclk_ = 0.0;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(BBrigadier VERSION 0.9.0 LANGUAGES C CXX)
+project(BBrigadier VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -10,9 +10,9 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
 # Paths (overridable via -D...)
 get_filename_component(PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
-set(SDK_DIR "${PROJECT_ROOT}/../Sixteen04/sdk" CACHE PATH "inMusic MPC SDK root")
-set(SIXTEEN04_EXT "${PROJECT_ROOT}/../Sixteen04/desktop/external" CACHE PATH "Sixteen04 external dir (clap, sst-*)")
-set(CLAP_SDK_ROOT "${SIXTEEN04_EXT}/clap" CACHE PATH "CLAP SDK root")
+set(BBRIGADIER_SDK_DIR "${PROJECT_ROOT}/external/mpc-sdk" CACHE PATH "inMusic MPC SDK root")
+set(BBRIGADIER_EXT "${PROJECT_ROOT}/external" CACHE PATH "Local dependencies (clap, sst-*)")
+set(CLAP_SDK_ROOT "${BBRIGADIER_EXT}/clap" CACHE PATH "CLAP SDK root")
 set(VST3_SDK_ROOT "${PROJECT_ROOT}/external/vst3sdk" CACHE PATH "Steinberg VST3 SDK root")
 set(WIN_DEPS_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/build-win-deps" CACHE PATH "Static Windows Cairo prefix (include/, lib/)")
 set(ASSET_OUT_DIR "${CMAKE_BINARY_DIR}/out" CACHE PATH "Output directory for built plugins")
@@ -39,15 +39,15 @@ target_compile_definitions(bbrigadier-impl PRIVATE
 )
 
 target_include_directories(bbrigadier-impl PRIVATE
-    "${SDK_DIR}/framework"
+    "${BBRIGADIER_SDK_DIR}/framework"
     "${PROJECT_ROOT}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
 target_include_directories(bbrigadier-impl SYSTEM PRIVATE
-    "${SIXTEEN04_EXT}/sst-filters/include"
-    "${SIXTEEN04_EXT}/sst-basic-blocks/include"
-    "${SIXTEEN04_EXT}/sst-effects/include"
+    "${BBRIGADIER_EXT}/sst-filters/include"
+    "${BBRIGADIER_EXT}/sst-basic-blocks/include"
+    "${BBRIGADIER_EXT}/sst-effects/include"
     "${PROJECT_ROOT}/external/CloudSeedCore"
     "${PROJECT_ROOT}/external/fmt/include"
 )
@@ -73,11 +73,15 @@ endif()
 # ---- Platform GUI & Cairo linking ----
 if (WIN32)
     if (EXISTS "${WIN_DEPS_PREFIX}/include/cairo/cairo.h")
-        message(STATUS "BBrigadier: linking static Windows Cairo from ${WIN_DEPS_PREFIX}")
+        message(STATUS "BBrigadier: linking static Windows Cairo + FreeType from ${WIN_DEPS_PREFIX}")
         target_compile_definitions(bbrigadier-impl PRIVATE CAIRO_WIN32_STATIC_BUILD=1)
-        target_include_directories(bbrigadier-impl SYSTEM PRIVATE "${WIN_DEPS_PREFIX}/include")
+        target_include_directories(bbrigadier-impl SYSTEM PRIVATE
+            "${WIN_DEPS_PREFIX}/include"
+            "${WIN_DEPS_PREFIX}/include/freetype2"
+        )
         target_link_libraries(bbrigadier-impl PUBLIC
             "${WIN_DEPS_PREFIX}/lib/libcairo.a"
+            "${WIN_DEPS_PREFIX}/lib/libfreetype.a"
             "${WIN_DEPS_PREFIX}/lib/libpixman-1.a"
             "${WIN_DEPS_PREFIX}/lib/libpng16.a"
             "${WIN_DEPS_PREFIX}/lib/libz.a"
@@ -86,15 +90,18 @@ if (WIN32)
     else()
         find_package(PkgConfig QUIET)
         find_library(CAIRO_LIB NAMES cairo libcairo REQUIRED)
+        find_library(FREETYPE_LIB NAMES freetype libfreetype REQUIRED)
         find_path(CAIRO_INC NAMES cairo/cairo.h REQUIRED)
-        target_include_directories(bbrigadier-impl SYSTEM PRIVATE "${CAIRO_INC}")
-        target_link_libraries(bbrigadier-impl PUBLIC "${CAIRO_LIB}" gdi32 msimg32 user32 ole32 shell32 uuid shlwapi)
+        find_path(FREETYPE_INC NAMES ft2build.h PATH_SUFFIXES freetype2 REQUIRED)
+        target_include_directories(bbrigadier-impl SYSTEM PRIVATE "${CAIRO_INC}" "${FREETYPE_INC}")
+        target_link_libraries(bbrigadier-impl PUBLIC "${CAIRO_LIB}" "${FREETYPE_LIB}" gdi32 msimg32 user32 ole32 shell32 uuid shlwapi)
     endif()
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(CAIRO REQUIRED IMPORTED_TARGET cairo)
+    pkg_check_modules(FREETYPE REQUIRED IMPORTED_TARGET freetype2)
     pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
-    target_link_libraries(bbrigadier-impl PUBLIC PkgConfig::CAIRO PkgConfig::X11 pthread)
+    target_link_libraries(bbrigadier-impl PUBLIC PkgConfig::CAIRO PkgConfig::FREETYPE PkgConfig::X11 pthread)
 endif()
 
 # Helper to enforce self-contained static C++/GCC/winpthread runtime on MinGW / Linux
@@ -141,10 +148,11 @@ target_add_vst3_wrapper(
 bbrigadier_apply_link_flags(bbrigadier_vst3)
 
 # Copy factory presets into <bundle>/Contents/Resources/Content/Presets (both Linux and Windows VST3 bundles)
-add_custom_command(TARGET bbrigadier_vst3 POST_BUILD
+add_custom_target(bbrigadier_presets
+    DEPENDS bbrigadier_vst3
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources/Content/Presets"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_ROOT}/Content/Presets" "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources/Content/Presets"
     COMMENT "Copying factory presets into BBrigadier.vst3 bundle Resources"
 )
 
-add_custom_target(bbrigadier_all DEPENDS bbrigadier_clap bbrigadier_vst3)
+add_custom_target(bbrigadier_all DEPENDS bbrigadier_clap bbrigadier_presets)

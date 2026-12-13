@@ -1,7 +1,7 @@
 {
   "name": "BBrigadier",
   "manufacturer": "esazhin",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "format": "vst2",
   "kind": "instrument",
   "uid": "EBBD",
@@ -10,17 +10,8 @@
   "category": "Synth",
   "file32": "VST/excitebbd-arm32.so",
   "file64": "VST/excitebbd-arm64.so",
-  "description": "Exciter / BBD-resonator synth: two exciters ring a bucket-brigade delay loop; two lanes of 8 voice cards, BBD chorus and delay.",
+  "description": "Exciter / BBD-resonator synth: two exciters ring a bucket-brigade delay loop; two lanes of 16 voice cards, BBD chorus and delay.",
   "author": "esazhin",
   "url": "https://github.com/esazhin/BBrigadier",
-  "license": "GPL-3.0-or-later",
-  "cxxStd": "c++20",
-  "includeDirs": [
-    "external/CloudSeedCore",
-    "external/simde",
-    "../Sixteen04/desktop/external/sst-effects/include",
-    "../Sixteen04/desktop/external/sst-filters/include",
-    "../Sixteen04/desktop/external/sst-basic-blocks/include",
-    "external/fmt/include"
-  ]
+  "license": "GPL-3.0-or-later"
 }

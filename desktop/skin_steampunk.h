@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 #include "skin_assets.h"
+#include "font_assets.h"
 
 namespace ebui {
 
@@ -29,10 +30,9 @@ inline void rrect(cairo_t* cr, double x, double y, double w, double h, double r)
     cairo_close_path(cr);
 }
 
-inline void text(cairo_t* cr, const std::string& s, double cx, double y, double size, bool bold = false, int align = 0, const char* family = "Sans")
+inline void text(cairo_t* cr, const std::string& s, double cx, double y, double size, bool bold = false, int align = 0, const char* /*family*/ = "Sans")
 {
-    cairo_select_font_face(cr, family, CAIRO_FONT_SLANT_NORMAL, bold ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_set_font_size(cr, size);
+    ebui::applyUiFont(cr, bold, size);
     cairo_text_extents_t e;
     cairo_text_extents(cr, s.c_str(), &e);
     const double x = align == 0 ? cx - e.width * 0.5 - e.x_bearing : (align < 0 ? cx : cx - e.width - e.x_bearing);
@@ -41,7 +41,7 @@ inline void text(cairo_t* cr, const std::string& s, double cx, double y, double 
     cairo_new_path(cr);
 }
 
-// ---- Sprite drawing helpers (supersampled bicubic downsampling!) ---------------------------------------------------
+// ---- Sprite drawing helpers (SIMD bilinear scaling for 60 fps live UI) ---------------------------------------------
 inline void drawImg(cairo_t* cr, cairo_surface_t* s, double x, double y, double w, double h, double alpha = 1.0)
 {
     if (!s || w <= 0.1 || h <= 0.1) return;
@@ -52,7 +52,7 @@ inline void drawImg(cairo_t* cr, cairo_surface_t* s, double x, double y, double 
     cairo_translate(cr, x, y);
     cairo_scale(cr, w / sw, h / sh);
     cairo_set_source_surface(cr, s, 0, 0);
-    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
     if (alpha >= 0.999) cairo_paint(cr);
     else cairo_paint_with_alpha(cr, alpha);
     cairo_restore(cr);
@@ -68,7 +68,7 @@ inline void drawImgFlipped(cairo_t* cr, cairo_surface_t* s, double x, double y, 
     cairo_translate(cr, x + (flipX ? w : 0.0), y + (flipY ? h : 0.0));
     cairo_scale(cr, (flipX ? -w : w) / sw, (flipY ? -h : h) / sh);
     cairo_set_source_surface(cr, s, 0, 0);
-    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
     if (alpha >= 0.999) cairo_paint(cr);
     else cairo_paint_with_alpha(cr, alpha);
     cairo_restore(cr);
@@ -86,7 +86,7 @@ inline void drawImgRot(cairo_t* cr, cairo_surface_t* s, double cx, double cy, do
     cairo_scale(cr, w / sw, h / sh);
     cairo_translate(cr, -sw * 0.5, -sh * 0.5);
     cairo_set_source_surface(cr, s, 0, 0);
-    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
     if (alpha >= 0.999) cairo_paint(cr);
     else cairo_paint_with_alpha(cr, alpha);
     cairo_restore(cr);
@@ -109,7 +109,7 @@ inline void drawTube3Slice(cairo_t* cr, cairo_surface_t* s, double x, double y, 
         cairo_translate(cr, x, dy0);
         cairo_scale(cr, w / sw, (dy1 - dy0) / (sy1 - sy0));
         cairo_set_source_surface(cr, s, 0, -sy0);
-        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BEST);
+        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_BILINEAR);
         if (alpha >= 0.999) cairo_paint(cr);
         else cairo_paint_with_alpha(cr, alpha);
         cairo_restore(cr);
@@ -433,6 +433,39 @@ inline void drawPatinaBrassButton(cairo_t* cr, double x, double y, double w, dou
             cairo_fill(cr);
         }
     }
+}
+
+// ---- Crossed-Out Bronze Bucket Mute Overlay (Steamworks / Steampunk LANE tab mute badge!) --------------------------
+inline void drawCrossedBucket(cairo_t* cr, double cx, double cy, double sz)
+{
+    const Assets& A = assets();
+    cairo_save(cr);
+    // Subtle dark vignette disc so the crossed-out bucket pops cleanly on the muted brass tab
+    cairo_arc(cr, cx, cy, sz * 0.54, 0, 2.0 * M_PI);
+    cairo_set_source_rgba(cr, 0.05, 0.04, 0.04, 0.52);
+    cairo_fill(cr);
+
+    // Photorealistic bronze BBD bucket centered inside the badge (clearly visible behind single slash!)
+    if (A.bucket_dim)
+    {
+        const double bw = sz * 0.86, bh = sz * 0.90;
+        drawImg(cr, A.bucket_dim, cx - bw * 0.5, cy - bh * 0.5, bw, bh, 0.96);
+    }
+
+    // Crisp crimson prohibition ring + single diagonal slash (universal mute/no-entry look; bucket stays readable!)
+    const double r = sz * 0.47;
+    const double d = r * 0.72;
+    auto strokeSlash = [&](double lw, double crR, double crG, double crB, double a) {
+        cairo_set_line_width(cr, lw);
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_set_source_rgba(cr, crR, crG, crB, a);
+        cairo_arc(cr, cx, cy, r, 0, 2.0 * M_PI);
+        cairo_stroke(cr);
+        cairo_move_to(cr, cx - d, cy - d); cairo_line_to(cr, cx + d, cy + d); cairo_stroke(cr);
+    };
+    strokeSlash(3.2, 0.08, 0.02, 0.02, 0.82);
+    strokeSlash(1.8, 0.96, 0.26, 0.20, 0.96);
+    cairo_restore(cr);
 }
 
 // ---- Apothecary Header Logo ("ExciteBBD" + Victorian filigree + copper faucet & dripping bucket from mockup_2!) ----
@@ -1814,8 +1847,8 @@ inline void drawPressureGauge(cairo_t* cr, double cx, double cy, double rad, dou
     cairo_set_source_rgb(cr, 0.22, 0.16, 0.08); cairo_fill(cr);
 }
 
-// ---- Controls: Ext In Round Vintage VU/Signal Gauge (Rotate to dial in Ext In gain; live arrow jumps with incoming signal!)
-inline void drawExtInMeterGauge(cairo_t* cr, double cx, double cy, double rad, double v, double meterNorm, const Rgb& accent, bool hot)
+// ---- Controls: Round Vintage VU/Signal Gauge (Rotate to dial in level/drive; live red arrow jumps with live signal!)
+inline void drawExtInMeterGauge(cairo_t* cr, double cx, double cy, double rad, double v, double meterNorm, const Rgb& accent, bool hot, const char* dialTag = "IN")
 {
     const Assets& A = assets();
     const double a0 = 0.75 * M_PI, a1 = 2.25 * M_PI;
@@ -1875,7 +1908,7 @@ inline void drawExtInMeterGauge(cairo_t* cr, double cx, double cy, double rad, d
     }
 
     cairo_set_source_rgba(cr, 0.26, 0.20, 0.13, 0.82);
-    text(cr, "IN", cx, cy + rad * 0.46, 7.6, true);
+    text(cr, dialTag ? dialTag : "IN", cx, cy + rad * 0.46, 7.6, true);
 
     // 4. Crisp outer bezel setpoint pointer bug showing the dialed-in Ext In level (rotates as you drag!)
     {
@@ -2024,7 +2057,7 @@ inline void drawBallValve(cairo_t* cr, double cx, double yTop, bool openHoriz, c
 }
 
 // ---- Controls: Photorealistic BBD Stages Flip-Counter + 4 Miniature Copper Buckets (from mockup_6!) ----------------
-inline void drawStageCounter(cairo_t* cr, double cx, double yTop, int sel, const std::string& val, bool hot)
+inline void drawStageCounter(cairo_t* cr, double cx, double yTop, int sel, int count, const std::string& val, bool hot)
 {
     const Assets& A = assets();
     const double bw = 78.0, bh = 34.0, bx = cx - bw * 0.5, by = yTop + 40.0;
@@ -2047,16 +2080,20 @@ inline void drawStageCounter(cairo_t* cr, double cx, double yTop, int sel, const
         text(cr, std::string(1, padded[(size_t)i]), bx + 9.0 + (i + 0.5) * slotW, by + 23.0, 15.0, true);
     }
 
-    // 4 REAL photorealistic miniature copper buckets underneath (active stage bucket glows brightly!)
-    for (int i = 0; i < 4; ++i)
+    // Photorealistic miniature copper buckets underneath (fits 4..7 stages cleanly; active stage glows brightly!)
+    const int n = std::max(1, count);
+    const double step = std::min(18.0, 70.0 / std::max(1, n - 1));
+    const double baseW = n > 5 ? 11.5 : (n > 4 ? 14.0 : 16.5);
+    const double litW  = baseW + 2.5;
+    for (int i = 0; i < n; ++i)
     {
-        const double dx = cx + (i - 1.5) * 18.0;
+        const double dx = cx + (i - (n - 1) * 0.5) * step;
         cairo_surface_t* bs = (i == sel) ? A.bucket_lit : A.bucket_dim;
         if (bs)
         {
-            const double w = (i == sel) ? 19.5 : 16.5;
+            const double w = (i == sel) ? litW : baseW;
             const double h = w * ((double)cairo_image_surface_get_height(bs) / cairo_image_surface_get_width(bs));
-            drawImg(cr, bs, dx - w * 0.5, by + bh + 6.0 + (i == sel ? -1.5 : 0.0), w, h);
+            drawImg(cr, bs, dx - w * 0.5, by + bh + 7.0 + (i == sel ? -1.5 : 0.0), w, h);
         }
     }
 }
@@ -2279,8 +2316,7 @@ inline void drawModHeaderTube(cairo_t* cr, double rx, double ry, double rw, cons
     if (tube) drawImg(cr, tube, tx, ty, tw, th);
 
     // Center antique-brass & dark-enamel title badge sitting cleanly over the glowing liquid tube
-    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-    cairo_set_font_size(cr, 11.5);
+    ebui::applyUiFont(cr, true, 11.5);
     cairo_text_extents_t e; cairo_text_extents(cr, title.c_str(), &e);
     const double bw = e.width + 18.0, bx = rx + (rw - bw) * 0.5;
     rrect(cr, bx, ty - 1.0, bw, th + 2.0, 3.5);

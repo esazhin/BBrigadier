@@ -2,7 +2,7 @@
 # build_win.sh - Cross-compile Windows x86_64 BBrigadier.vst3 + BBrigadier.clap from Linux
 # using MinGW-w64 + clap-wrapper + static Windows Cairo (zero external DLLs).
 #   sh desktop/build_win.sh           -> desktop/build-win/out/{CLAP,VST3}
-#   sh desktop/build_win.sh dist      -> also packages dist/bbrigadier-0.9.0-win64.zip
+#   sh desktop/build_win.sh dist      -> also packages dist/bbrigadier-1.0.0-win64.zip
 set -eu
 
 D=$(cd "$(dirname "$0")" && pwd)
@@ -29,22 +29,25 @@ echo "==> Checking PE DLL imports (must be standard Windows DLLs only):"
 x86_64-w64-mingw32-objdump -p "$VST3_BIN" | grep "DLL Name:" || true
 
 if [ "${1:-}" = "dist" ]; then
-  VER="0.9.0"
-  STAGE="/tmp/bbrigadier-win64-dist"
-  rm -rf "$STAGE"
+  VER="1.0.0"
+  STAGE=$(mktemp -d)
+  trap 'rm -rf "$STAGE"' EXIT
   mkdir -p "$STAGE/Content/Presets" "$STAGE/Licenses"
   cp -a "$B/out/VST3/BBrigadier.vst3" "$STAGE/"
   cp -a "$CLAP_BIN" "$STAGE/"
   cp -a "$R/Content/Presets/." "$STAGE/Content/Presets/"
   cp "$R/LICENSE-bbd.txt" "$STAGE/Licenses/LICENSE-bbd.txt"
   cp "$R/external/clap-wrapper/LICENSE" "$STAGE/Licenses/LICENSE-clap-wrapper.txt"
+  cp "$R/external/clap/LICENSE" "$STAGE/Licenses/LICENSE-CLAP.txt"
   cp "$R/external/vst3sdk/LICENSE.txt" "$STAGE/Licenses/LICENSE-vst3sdk.txt"
   cp "$R/external/CloudSeedCore/LICENSE" "$STAGE/Licenses/LICENSE-CloudSeedCore.txt"
   cp "$R/external/fmt/LICENSE" "$STAGE/Licenses/LICENSE-fmt.txt"
-  [ -f "$R/../Sixteen04/LICENSE" ] && cp "$R/../Sixteen04/LICENSE" "$STAGE/Licenses/LICENSE-Sixteen04-SDK.txt"
-  [ -f "$R/../Sixteen04/desktop/external/sst-filters/LICENSE" ] && cp "$R/../Sixteen04/desktop/external/sst-filters/LICENSE" "$STAGE/Licenses/LICENSE-GPL-3.0-sst.txt"
+  if [ -f "$D/fonts/OFL-TitilliumWeb.txt" ]; then cp "$D/fonts/OFL-TitilliumWeb.txt" "$STAGE/Licenses/OFL-TitilliumWeb.txt"; fi
+  if [ -f "$D/fonts/LICENSE-FreeType.txt" ]; then cp "$D/fonts/LICENSE-FreeType.txt" "$STAGE/Licenses/LICENSE-FreeType.txt"; fi
+  if [ -f "$R/external/mpc-sdk/LICENSE" ]; then cp "$R/external/mpc-sdk/LICENSE" "$STAGE/Licenses/LICENSE-MPC-SDK.txt"; fi
+  if [ -f "$R/external/sst-filters/LICENSE.md" ]; then cp "$R/external/sst-filters/LICENSE.md" "$STAGE/Licenses/LICENSE-GPL-3.0-sst.txt"; fi
   cat > "$STAGE/README-Windows.txt" <<'EOF'
-BBrigadier 0.9.0 (Windows x86_64 - VST3 & CLAP)
+BBrigadier 1.0.0 (Windows x86_64 - VST3 & CLAP)
 ===============================================
 
 Installation:

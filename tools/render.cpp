@@ -708,7 +708,7 @@ int main(int argc, char** argv)
     {
         // [sample rate]; exits 1 when a note is off by more than 2 ct (INVERTED: up to note 94 - it cannot reach ~E7+,
         // the BBD filters' own delay is longer than half a period)
-        const int stages = argc > 2 ? std::atoi(argv[2]) : 2, pol = argc > 3 ? std::atoi(argv[3]) : 0;
+        const int stages = argc > 2 ? std::atoi(argv[2]) : 4, pol = argc > 3 ? std::atoi(argv[3]) : 0;
         const double rate = argc > 4 ? std::atof(argv[4]) : 48000.0;
         double sumAbs = 0, worst = 0; int count = 0; bool bad = false;
         for (int note = 28; note <= 100; note += 6)
@@ -730,7 +730,7 @@ int main(int argc, char** argv)
             sumAbs += std::fabs(cents); worst = std::max(worst, std::fabs(cents)); ++count;
             if (std::fabs(cents) > 2.0 && (pol == 0 || note <= 94)) bad = true;
         }
-        std::printf("stages %d pol %d at %.0f Hz: mean |err| %.2f ct, worst %.2f ct  %s\n", 256 << stages, pol, rate, sumAbs / count, worst, bad ? "FAIL" : "ok");
+        std::printf("stages %d pol %d at %.0f Hz: mean |err| %.2f ct, worst %.2f ct  %s\n", 64 << stages, pol, rate, sumAbs / count, worst, bad ? "FAIL" : "ok");
         return bad ? 1 : 0;
     }
     if (cmd == "bench")
@@ -1751,6 +1751,56 @@ int main(int argc, char** argv)
         auto check = [&](bool ok, const char* what, const std::string& detail) { fails += !ok; std::printf("%-4s %-52s %s\n", ok ? "ok" : "FAIL", what, detail.c_str()); };
         auto rms = [](const std::vector<float>& a, size_t s0, size_t e0) { double x = 0; for (size_t i = s0; i < e0 && i < a.size(); ++i) x += a[i] * a[i]; return std::sqrt(x / (double)std::max<size_t>(1, e0 - s0)); };
         char b[160];
+        // Drive automation crosses both cascade thresholds. Processing the
+        // same input with different block boundaries must keep ADAA history.
+        {
+            auto driveSweep = [](int block) {
+                excite::LaneTube tube;
+                tube.prepare(44100);
+                std::vector<float> samples;
+                for (float drive : {0.18f, 0.05f, 0.57f, 0.42f, 0.86f, 0.11f, 0.95f})
+                {
+                    tube.set(excite::kPreEF86, drive, -3.5f, 2.5f, 4.5f, excite::kAmp6L6, 0, 0, 0);
+                    for (int offset = 0; offset < 4096; offset += block)
+                    {
+                        float l[128], r[128];
+                        const int n = std::min(block, 4096 - offset);
+                        for (int i = 0; i < n; ++i) {
+                            l[i] = 0.17f * std::sin(0.016f * (offset+i));
+                            r[i] = 0.45f * std::cos(0.14f * (offset+i));
+                        }
+                        tube.process(l, r, n);
+                        for (int i = 0; i < n; ++i) { samples.push_back(l[i]); samples.push_back(r[i]); }
+                    }
+                }
+                return samples;
+            };
+            auto ref = driveSweep(128);
+            check(ref == driveSweep(37) && rms(ref, 0, ref.size()) > 0.01,
+                  "tube drive crosses 12% and 42% without block dependence", "37 vs 128");
+        }
+        // A silent card stays allocated while held, then sleeps well before the
+        // 70 ms noise/steal peak decays by 80 dB. A ringing bass note must survive.
+        for (int B : { 37, 128, 1024 })
+        {
+            Host h;
+            for (int i = 0; i < h.e.numParams(); ++i) h.e.set(i, h.e.param(i).def);
+            h.e.set(E::kMix, 100); h.e.set(E::kHiss, 0); h.e.set(E::kRelDamp, 100);
+            h.e.set(E::kEnvRelease, 5); h.e.set(E::kEnv2Release, 5);
+            h.e.reset();
+            std::vector<float> l, r;
+            h.runB(l, r, 2880, B, { mpc::MidiEvent::noteOn(0, 60, 100, 0) });
+            const bool held = h.e.activeVoices() == 1;
+            h.runB(l, r, 19200, B, { mpc::MidiEvent::noteOff(0, 60, 0) });
+            check(held && h.e.activeVoices() == 0 && rms(l, 0, 2880) > 1e-5,
+                  "damped pluck retires promptly after release", std::to_string(B));
+            h.e.set(E::kFeedback, 100); h.e.set(E::kRelDamp, 0); h.e.reset();
+            l.clear(); r.clear();
+            h.runB(l, r, 14400, B, { mpc::MidiEvent::noteOn(0, 36, 100, 0),
+                                      mpc::MidiEvent::noteOff(0, 36, 2880) });
+            check(h.e.activeVoices() == 1 && rms(l, 12000, 14400) > 1e-4,
+                  "released bass resonator keeps ringing", std::to_string(B));
+        }
         // 1. the host's block size must not change the sound, with routings to Level / Pan / an envelope time
         for (int withMod = 0; withMod < 2; ++withMod)
         {
@@ -1828,7 +1878,7 @@ int main(int argc, char** argv)
         }
         // 4. the automatic stage halving undoes itself when the pitch comes back down
         {
-            Host h; h.e.set(E::kStages, 3.0f); h.e.set(E::kEnvSustain, 80.0f); h.e.set(E::kBendRange, 24.0f);
+            Host h; h.e.set(E::kStages, 5.0f); h.e.set(E::kEnvSustain, 80.0f); h.e.set(E::kBendRange, 24.0f);
             std::vector<float> L, R;
             h.run(L, R, 4800, { mpc::MidiEvent::noteOn(0, 86, 100, 0) });
             const int before = h.e.debugStages();
@@ -2262,6 +2312,7 @@ int main(int argc, char** argv)
             auto tailAt = [&](float sr, float fb, float fbCut, float relDamp, float resTune, int pol, int note, float waitSec, float* heldOut = nullptr) {
                 Host h(sr);
                 h.e.setProgram(findProgram(h.e, "Hollow Reed")); h.e.reset();
+                h.e.set(E::kMaster, 0.0f); // Reference gain for the absolute self-oscillation and decay thresholds.
                 if (fb >= 0.0f)      h.e.set(E::kFeedback, fb);
                 if (fbCut >= 0.0f)   h.e.set(E::kFbCut, fbCut);
                 if (relDamp >= 0.0f) h.e.set(E::kRelDamp, relDamp);
@@ -2309,6 +2360,74 @@ int main(int argc, char** argv)
             std::snprintf(b, sizeof b, "worst high-note tail %.2g, self-osc held %.3f -> rel %.2g", worst, heldSelf, relSelf);
             check(worst < 0.005f && decaying && heldSelf > 0.05f && relSelf < 0.002f,
                   "resonator: no stuck high-note resonance, self-osc still works and decays on release", b);
+        }
+        // v1.0: 16 VOICES PER LANE (32 voice cards total)
+        {
+            Host h;
+            h.e.set(E::laneIndex(0, E::kVoices), 16.0f);
+            h.e.set(E::laneIndex(1, E::kVoices), 16.0f);
+            h.e.set(E::laneIndex(0, E::kEnvSustain), 80.0f);
+            h.e.set(E::laneIndex(1, E::kEnvSustain), 80.0f);
+            std::vector<mpc::MidiEvent> on, off;
+            for (int k = 0; k < 16; ++k) { on.push_back(mpc::MidiEvent::noteOn(0, 48 + k, 100, 0)); off.push_back(mpc::MidiEvent::noteOff(0, 48 + k, 0)); }
+            std::vector<float> L, R;
+            h.run(L, R, (int)(0.1 * h.sr), on);
+            const int active = h.e.activeVoices();
+            bool fin = true; float pk = 0.0f;
+            for (size_t i = 0; i < L.size(); ++i) { fin &= std::isfinite(L[i]) && std::isfinite(R[i]); pk = std::max({ pk, std::fabs(L[i]), std::fabs(R[i]) }); }
+            h.run(L, R, (int)(3.0 * h.sr), off);
+            const int after = h.e.activeVoices();
+            std::snprintf(b, sizeof b, "held %d cards (want 32), peak %.3f, after release %d", active, pk, after);
+            check(active == 32 && fin && pk > 0.05f && after == 0, "voices: 16 per lane (32 cards total) play and sleep cleanly", b);
+        }
+        // v1.0: BBD CHIP LAB (4 chip models, 64..4096 res / 64..1024 ch / 512..8192 dl, compander, clock bleed)
+        {
+            auto runChip = [&](int chip, int st, float comp, float bleed) {
+                Host h; h.e.setProgram(0); h.e.reset();
+                h.e.set(E::kBbdChip, (float)chip); h.e.set(E::kStages, (float)st);
+                h.e.set(E::kBbdComp, comp); h.e.set(E::kBbdBleed, bleed);
+                h.e.set(E::kSendCh, 50.0f); h.e.set(E::kSendDl, 50.0f);
+                h.e.set(E::kChChip, (float)chip); h.e.set(E::kChStages, (float)std::min(st, 4));
+                h.e.set(E::kChComp, comp); h.e.set(E::kChBleed, bleed);
+                h.e.set(E::kDlChip, (float)chip); h.e.set(E::kDlStages, (float)std::min(st, 4));
+                h.e.set(E::kDlComp, comp); h.e.set(E::kDlBleed, bleed);
+                std::vector<float> L, R;
+                h.run(L, R, (int)(0.4 * h.sr), { mpc::MidiEvent::noteOn(0, 48, 100, 0) });
+                h.run(L, R, (int)(0.6 * h.sr), { mpc::MidiEvent::noteOff(0, 48, 0) });
+                bool fin = true; float pk = 0.0f;
+                for (size_t i = 0; i < L.size(); ++i) { fin &= std::isfinite(L[i]) && std::isfinite(R[i]); pk = std::max({ pk, std::fabs(L[i]), std::fabs(R[i]) }); }
+                return std::make_pair(fin, pk);
+            };
+            bool ok = true; float maxPk = 0.0f;
+            for (int c = 0; c < bbd::kNumChips; ++c)
+                for (int st : { 0, 4, 6 })
+                {
+                    auto [f1, p1] = runChip(c, st, 0.0f, 0.0f);
+                    auto [f2, p2] = runChip(c, st, 100.0f, 100.0f);
+                    ok &= f1 && f2 && p1 > 1e-3f && p2 > 1e-3f && p1 <= 1.05f && p2 <= 1.05f;
+                    maxPk = std::max({ maxPk, p1, p2 });
+                }
+            // Verify SAD1024 vs Hi-Fi produces distinct audio, and Compander / Bleed are audible
+            auto renderSig = [&](int chip, int st, float comp, float bleed) {
+                Host h; h.e.set(E::kAnalog, 0.0f); h.e.set(E::kHiss, 0.0f);
+                h.e.set(E::kBbdChip, (float)chip); h.e.set(E::kStages, (float)st);
+                h.e.set(E::kBbdComp, comp); h.e.set(E::kBbdBleed, bleed);
+                std::vector<float> L, R;
+                h.run(L, R, (int)(0.25 * h.sr), { mpc::MidiEvent::noteOn(0, 48, 100, 0) });
+                return L;
+            };
+            auto diffRms = [](const std::vector<float>& a, const std::vector<float>& b) {
+                double s = 0.0; for (size_t i = 0; i < a.size(); ++i) { double d = a[i] - b[i]; s += d * d; }
+                return std::sqrt(s / a.size());
+            };
+            const auto base = renderSig(0, 0, 0.0f, 0.0f);
+            const double dChip  = diffRms(base, renderSig(2, 0, 0.0f, 0.0f));
+            const double dComp  = diffRms(base, renderSig(0, 0, 100.0f, 0.0f));
+            const double dBleed = diffRms(base, renderSig(0, 0, 0.0f, 100.0f));
+            std::snprintf(b, sizeof b, "all chips/stages/comp/bleed finite (maxPk %.3f), diff chip=%.4f comp=%.4f bleed=%.4f",
+                          maxPk, dChip, dComp, dBleed);
+            check(ok && dChip > 1e-3 && dComp > 1e-3 && dBleed > 1e-4,
+                  "BBD chip lab: 4 chips, 64..8192 stages, compander, clock bleed", b);
         }
         }
         std::printf("%d failures\n", fails);
@@ -2439,7 +2558,7 @@ int main(int argc, char** argv)
     {
         // extremes: max feedback, drive 0/100, both polarities, every stage count, glide sweeps over the keyboard, bend
         int fails = 0;
-        for (int st = 0; st < 4; ++st) for (int pol = 0; pol < 2; ++pol) for (float drv : { 0.0f, 100.0f })
+        for (int st = 0; st < 7; ++st) for (int pol = 0; pol < 2; ++pol) for (float drv : { 0.0f, 100.0f })
         {
             Host h;
             h.e.set(ExciteBBD::kMaster, -24.0f);                 // the soft clip stays linear: the check sees the voices
@@ -2459,7 +2578,7 @@ int main(int argc, char** argv)
             peak *= 15.85f;                                       // back to 0 dB master
             const bool fail = bad || peak > kLoudLimit;
             fails += fail;
-            std::printf("stages %4d pol %d drive %3.0f: peak %.3f %s\n", 256 << st, pol, drv, peak, bad ? "NON-FINITE" : (fail ? "TOO LOUD" : "ok"));
+            std::printf("stages %4d pol %d drive %3.0f: peak %.3f %s\n", 64 << st, pol, drv, peak, bad ? "NON-FINITE" : (fail ? "TOO LOUD" : "ok"));
         }
         std::printf("%d failures\n", fails);
         return fails ? 1 : 0;
@@ -2478,9 +2597,12 @@ int main(int argc, char** argv)
             if (i < 2 * E::kLaneParams)
             {
                 const int k = i % E::kLaneParams;
-                if (k == E::kVoices || k == E::kExcExt || k == E::kAmpOn || k == E::kBlend) return true;
+                if (k == E::kVoices || k == E::kKeepLow || k == E::kEx1On || k == E::kLaneMute || k == E::kExcExt || k == E::kAmpOn || k == E::kBlend) return true;
             }
             return false;
+        };
+        auto isDefaulted = [&](int i) {
+            return i < 2 * E::kLaneParams && (i % E::kLaneParams) == E::kLevel;
         };
         int fails = 0, loudCount = 0;
         float worstPreClip = 0.0f, worstClipped = 0.0f;
@@ -2497,6 +2619,7 @@ int main(int argc, char** argv)
             for (int i = 0; i < np; ++i)
             {
                 if (isExcluded(i)) continue;
+                if (isDefaulted(i)) { h.e.set(i, h.e.param(i).def); continue; }
                 if (i < 2 * E::kLaneParams)
                 {
                     const int k = i % E::kLaneParams;

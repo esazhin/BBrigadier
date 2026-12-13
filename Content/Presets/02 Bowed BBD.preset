@@ -10,3 +10,4 @@ fbcut = 4000
 lrate = 5.19999981
 lpitch = 6
 detune = 12
+master = -10.4

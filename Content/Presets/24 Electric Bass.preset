@@ -1,45 +1,89 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# ELECTRIC BASS (v1.0.0 redesign): Punchy fingerstyle P/J-bass through a classic 6SN7 + KT88 SVT tube bass rig,
+# blended with a tight direct DI sub-fundamental anchor on Lane B.
+# Lane A = heavy plucked bass string (MN3005 BBD + LADDER filter finger snap + Exc 2 fret/finger transient) into 6SN7/KT88.
+# Lane B = tight clean DI sub-fundamental blend so low E1..A1 hits hard and solid without mud.
 name = Electric Bass
-# ELECTRIC BASS (matched 2026-12-10 to FreePats "Finger Bass YR", Yamaha RBX DI, CC0, E1..D#2). A finger bass is at
-# full level at once and loses only ~5 dB in 3 s; its 2nd / 3rd harmonics are as strong as the fundamental, little
-# above h4. Here: exciter 1 sustains (Decay 4 s to Sustain 25 %, played dry at 60 %), a low key-tracked filter with a
-# short envelope (the finger's snap), the loop (Fb 93) gives the body; the OUTPUT filter is a fixed band-pass at
-# 180 Hz: it thins the fundamental of the low strings so h2 / h3 come forward, as on a real bass.
-# lane A
-exshape = 2
-exnoise = 10
-edec = 4000
-evel = 70
-f1cut = 300
-f1key = 60
-f1vel = 50
-incut = 5000
-fb = 93
-fbtrack = 25
-stages = 3
-hiss = 2
-rdamp = 85
-fbcut = 20000
-drive = 10
-ofcut = 180
-ofenv = 20
-ofkey = 0
-ofdec = 400
-ofsus = 30
-level = -4
-analog = 20
-spread = 10
+# lane A (fingerstyle string + SVT 6SN7/KT88 tube stack)
+exshape = 2.2
+exwarp = 32
+exnoise = 6
+nrate = 7500
+exlvl = 95
+eatt = 0.35
+edec = 65
+esus = 0
+erel = 30
+evel = 80
+f1model = 3
+f1cut = 420
+f1res = 18
+f1env = 58
+f1dec = 130
+f1vel = 82
+f1key = 55
+x2on = 1
+x2shape = 1
+x2tune = 12
+x2noise = 40
+x2nrate = 9000
+x2lvl = 46
+x2att = 0.15
+x2dec = 10
+x2sus = 0
+x2rel = 10
+x2vel = 92
+f2cut = 2400
+incut = 6500
+fb = 95.8
+fbtrack = 38
+stages = 4
+bbdchip = 1
+hiss = 1
+rdamp = 88
+fbcut = 4400
+drive = 18
+mix = 65
+level = -6.5
+analog = 18
+spread = 12
 voices = 4
-exlvl = 30
-m1src = 6
-m1dst = 40
-m1dep = -60
-mix = 40
-eatt = 0.5
-esus = 25
-erel = 80
-f1env = 60
-f1dec = 60
-ofmode = 50
-# globals
-master = 6
+legato = 1
+pretube = 3
+predrv = 34
+tbass = 3.5
+tmid = 2
+ttreb = 1
+amptube = 2
+ampdrv = 38
+tpres = 24
+tsag = 30
+# lane B (tight clean studio DI sub-fundamental anchor)
+b_voices = 4
+b_legato = 1
+b_exshape = 0.5
+b_exlvl = 85
+b_eatt = 0.4
+b_edec = 1600
+b_esus = 18
+b_erel = 65
+b_evel = 75
+b_f1model = 2
+b_f1cut = 240
+b_f1key = 40
+b_f1vel = 35
+b_incut = 2000
+b_fb = 94
+b_fbtrack = 35
+b_stages = 4
+b_bbdchip = 3
+b_hiss = 0
+b_rdamp = 88
+b_fbcut = 2200
+b_drive = 6
+b_mix = 38
+b_level = -11
+b_analog = 10
+b_spread = 8
+master = -9.2
+master_hq = -7.9

@@ -1,2 +1,3 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
 name = Init Pluck
+master = -1.1

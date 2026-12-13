@@ -527,7 +527,8 @@ struct LaneSet
     }
     float blend = 0, ext = 0;
     float inCut = 6000, resTune = 0, fb = 0.95f, fbTrack = 1, fbCut = 7000, drive = 0.2f, hiss = 0.1f, relDamp = 0.3f, mix = 0.9f;
-    int pol = 0, stages = 1024, lfoShape = 0;
+    int pol = 0, stages = 1024, bbdChip = 0, lfoShape = 0;
+    float bbdComp = 0.0f, bbdBleed = 0.0f;
     float lfoRate = 4.5f, lfoPitch = 0, lfoFbCut = 0, envPitch = 0;
     int lfo2Shape = 1, lfoMode[2] = { 0, 0 };                // mode: 0 free (per card), 1 retrig (on each note), 2 sync
     float lfo2Rate = 0.3f;
@@ -537,7 +538,7 @@ struct LaneSet
 };
 
 // ---- modulation: routings (source -> lane parameter, depth in that parameter's normalised range) ---------------------
-constexpr int kModSlots = 16, kMaxLaneParams = 192;
+constexpr int kModSlots = 16, kMaxLaneParams = 224;
 inline const char* const kModSrcNames[] = { "Off", "LFO 1", "LFO 2", "Env 1", "Env 2", "Velocity", "Key", "Mod Wheel", "Aftertouch", "Random" };
 constexpr int kNumModSrc = 10;
 enum ModSrc { kSrcOff, kSrcLfo1, kSrcLfo2, kSrcEnv1, kSrcEnv2, kSrcVel, kSrcKey, kSrcWheel, kSrcAt, kSrcRnd };
@@ -669,7 +670,7 @@ public:
             vcoAw_ = 1.0f - std::exp(-dtc / 0.4f); vcoAj_ = 1.0f - std::exp(-2.0f * kPi * 15.0f * dtc);
             vcoJScale_ = 0.6f / std::sqrt((1.0f / 3.0f) * vcoAj_ / (2.0f - vcoAj_));
         }
-        // smoothing as times, the same at every rate: per sample (gain 10 ms, the sleep detector's peak 70 ms), per
+        // smoothing as times, the same at every rate: per sample (gain 10 ms, noise and steal peak 70 ms), per
         // control step of 16 samples (drift 80 ms, a unison stack re-sharing 7 ms)
         auto per = [&](double ms, double steps) { return (float)(1.0 - std::exp(-steps / (0.001 * ms * sr))); };
         kGain_ = per(10.0, 1.0); kGainSlow_ = per(40.0, 1.0); kPeak_ = (float)std::exp(-1.0 / (0.070 * sr)); kDrift_ = per(80.0, 16.0); kUni_ = per(7.0, 16.0);
@@ -681,7 +682,8 @@ public:
         for (auto& f : flt_) f.setSampleRate(sr);
         flt_[2].setCompensate(true);
         stagesNow_ = stagesSel_ = 1024;
-        bbd_.prepare(sr, stagesNow_, bbd::kJ60In, bbd::kJ60Out, 2048);     // (the longest STAGES choice)
+        bbd_.prepare(sr, stagesNow_, bbd::kJ60In, bbd::kJ60Out, 4096);     // (v1.0: up to 4096 stages per resonator)
+        comp_.prepare(sr);
         dc_.prepare(sr, 10.0f);
         hpR_ = (float)(1.0 - 2.0 * M_PI * 0.5 / sr);   // in-loop DC block: 0.5 Hz (3 Hz left low fundamentals ~10 ct sharp of their overtones)
         // tolerances: a fixed draw per card (as -1..1, scaled by ANALOG when used)
@@ -694,7 +696,7 @@ public:
     }
     void reset()
     {
-        bbd_.clear(); inLp_.reset(); heatBp_.reset(); eqFb_.reset(); dc_.reset();
+        bbd_.clear(); comp_.reset(); inLp_.reset(); heatBp_.reset(); eqFb_.reset(); dc_.reset();
         for (auto& f : flt_) f.reset();
         for (int k = 0; k < 2; ++k) { env_[k].reset(); osc_[k].reset(); nHold_[k] = 0; nPh_[k] = 0; }
         ampEnv_.reset();
@@ -710,12 +712,16 @@ public:
     int note() const { return note_; }
     // UNISON: this card is member idx of n on its note; detCt = the stack's whole detune spread (cents), width = its
     // stereo spread (0..2 = 0..200 %). snap: a card starting from silence takes its place at once, a re-shared one glides.
-    // The STACK SPREAD law of Sixteen04 (Eugene 2026-12-05): members pair off left / right, with an odd count member 1
-    // stays centred. WIDTH puts the first pair at width (capped at 100 %), later pairs proportionally less, the last at
-    // half: they keep opening after the first pair stopped, and all are out at 200 %.
-    //   pitch: the first pair is the most detuned (+-detCt/2), inner pairs less, the left one flat; inner pairs spaced
-    //          unevenly (a golden-angle offset, less than half a step): even spacing beats at multiples of one rate
-    //   level: 1/sqrt(n) each (the stack sums to about one card's level)
+    // Engineered for immense Oberheim OB-Xa / Tom Sawyer wall-of-sound unison (8 -> 16 voices genuinely grows wider,
+    // denser, and heavier instead of collapsing):
+    //   * Alternating detune polarity across stereo pairs: BOTH L and R receive the full +/- detune swarm centered on
+    //     concert pitch (eliminates static left-flat / right-sharp tilt and doubles internal beating bandwidth per ear).
+    //   * Stereo field: pairs fan smoothly from a solid chest-anchoring center out to the walls (no hollow center hole
+    //     at 150% width, and no lopsided pileup on low keys).
+    //   * Pitch spread: weighted detune (tight core + wider outer wings scaling with stack size, golden-angle irrational
+    //     offsets to prevent periodic comb-lock) + subtle analog CV-offset linear Hz component so sub-bass notes (A0)
+    //     billow immediately like vintage VCO cards instead of freezing.
+    //   * Level law: n^(-0.25) gives true analog summing mass (+4.5 dB at 8v, +6.0 dB at 16v vs 1v; +1.5 dB going 8->16).
     void setUnison(int idx, int n, float detCt, float width, bool snap)
     {
         float pan = 0.0f, u = 0.0f;
@@ -724,17 +730,24 @@ public:
         {
             const int k = centre ? idx - 1 : idx, pairs = n / 2, j = k / 2;
             const float side = k % 2 == 0 ? -1.0f : 1.0f;
-            const float f = pairs > 1 ? 1.0f / (1.0f + (float)j / (float)(pairs - 1)) : 1.0f;
-            pan = side * std::min(1.0f, width * f);
-            float m = 1.0f - 2.0f * (float)j / (float)(n - 1);
-            if (j > 0) m += 0.3f * (2.0f / (float)(n - 1)) * std::sin(2.39996f * (float)j);
-            u = side * m;
+            const float detSign = (j & 1) ? -side : side;                                       // alternate +/- across L/R pairs
+            // Smooth wall-to-wall stereo fan: inner pair anchors center chest, outer wings open wide L/R
+            const float rNorm = pairs > 1 ? (float)(pairs - 1 - j) / (float)(pairs - 1) : 1.0f; // j=0 outermost (1.0) .. innermost (0.0)
+            const float basePan = 0.15f + 0.85f * std::pow(rNorm, 0.75f);                       // 0.15..1.00 (solid center + wide walls)
+            const float wScale = width <= 1.0f ? width : (1.0f + 0.55f * (width - 1.0f));       // >100% widens outer wings without hollowing center
+            pan = side * std::min(1.0f, basePan * wScale);
+            // Weighted detune: slightly wider outer wings as stacks grow past 4 voices, with golden-angle spread
+            const float stackBoost = n > 4 ? (1.0f + 0.15f * std::log2((float)n * 0.25f)) : 1.0f;
+            float m = 0.14f + 0.86f * (0.45f * rNorm + 0.55f * rNorm * rNorm);
+            if (j > 0 && pairs > 1) m += 0.22f * (1.0f / (float)pairs) * std::sin(2.39996f * (float)j);
+            u = detSign * m * stackBoost;
         }
         uniDetT_ = 0.5f * detCt * u * 0.01f;                                   // semitones
+        uniDetHzT_ = (n > 1 && detCt > 0.0f) ? (u * std::min(detCt, 100.0f) * 0.01f * 0.45f) : 0.0f; // subtle analog CV-offset Hz floor for sub-bass churn
         uniPan_ = pan;
-        uniGain_ = 1.0f / std::sqrt((float)std::max(1, n));
+        uniGain_ = 1.0f / std::pow((float)std::max(1, n), 0.25f);
         uniN_ = n;
-        if (snap) uniDet_ = uniDetT_; else panSlow_ = true;           // re-shared: members move over (40 ms pan / level)
+        if (snap) { uniDet_ = uniDetT_; uniDetHz_ = uniDetHzT_; } else panSlow_ = true; // re-shared: members move over (40 ms pan / level)
         panDirty_ = true;
     }
     // polyphonic aftertouch / CLAP note pressure for this card's note (0..1); the AFTERTOUCH source takes the larger of
@@ -792,6 +805,7 @@ public:
             wyNow_[0] = xyWeight(s.xyY, 0); wyNow_[1] = xyWeight(s.xyY, 1);
         }
         if (retrigger && stagesNow_ != stagesSel_) { stagesNow_ = stagesSel_; bbd_.resizeKeep(stagesNow_); clockNow_ = 0.0; }
+        quietSamples_ = 0;
         gate_ = true; active_ = true; peak_ = 1.0f; ctrl_ = 0;   // (ctrl_ 0: the first sample runs a control step)
         relMute_ = 1.0f;
         gran_[0].noteOn(); gran_[1].noteOn();                         // GRAIN: a new capture
@@ -807,6 +821,7 @@ public:
     // per block: the panel's envelope times with this card's tolerance, the chain length
     void beginBlock(const LaneSet& s)
     {
+        bbd_.setChipAndStage(s.bbdChip, s.stages);
         if (s.stages != stagesSel_) { stagesSel_ = s.stages; stagesNow_ = stagesSel_; bbd_.setStages(stagesNow_); clockNow_ = 0.0; }
         // the envelope times / place from the panel: at the card's next control step (every 16 samples on its own
         // count), not here - a host block boundary falls anywhere, and a place set there (between a steal, a legato
@@ -839,11 +854,14 @@ public:
         // stereo place, SPREAD = width, + a little per-card scatter with ANALOG:
         //  KEY   like a piano, C0 left .. C3 centre .. C6 right: one key always sits in one place
         //  VOICE each card its own place (OB / UB-Xa): chords fan out, but a key lands wherever its card is
-        static const float kPos[8] = { -0.15f, 0.15f, -0.45f, 0.45f, -0.75f, 0.75f, -1.0f, 1.0f };
-        // (a unison stack sits around its key's place: by voice, its members' slots would scatter it)
-        const float pos = s.spreadByVoice && uniN_ < 2 ? kPos[slot_ & 7] : mpc::clamp(((float)note_ - 60.0f) / 36.0f, -1.0f, 1.0f);
-        // a unison member's offset is scaled to the room on its side of the note's place: the stack spans the whole
-        // field at width 100 % wherever the note sits (adding it would pile members up against one edge)
+        static const float kPos[16] = {
+            -0.15f, 0.15f, -0.45f, 0.45f, -0.75f, 0.75f, -1.0f, 1.0f,
+            -0.08f, 0.08f, -0.30f, 0.30f, -0.60f, 0.60f, -0.88f, 0.88f
+        };
+        // (a unison stack sits centered with wall-to-wall stereo spread; tame key-spread on large stacks so low bass
+        //  like A0 stays balanced L/R instead of getting shoved into one speaker)
+        const float rawPos = s.spreadByVoice && uniN_ < 2 ? kPos[slot_ & 15] : mpc::clamp(((float)note_ - 60.0f) / 36.0f, -1.0f, 1.0f);
+        const float pos = uniN_ >= 2 ? rawPos / std::sqrt((float)uniN_) : rawPos;
         const float centre = mpc::clamp(s.pan + s.spread * pos + 0.05f * a * tol_[kTPan], -1.0f, 1.0f);
         const float pan = mpc::clamp(centre + uniPan_ * (uniPan_ < 0.0f ? 1.0f + centre : 1.0f - centre), -1.0f, 1.0f);
         float gl, gr; mpc::dsp::equalPowerPan(pan, gl, gr);
@@ -881,7 +899,7 @@ public:
                         pendChirp_ = false; starting_ = true;
                         noteOn(nt, pendVel_, ag, s, true);
                         starting_ = false;
-                        uniDet_ = uniDetT_; snapPan_ = true; riseLeft_ = riseLen_;
+                        uniDet_ = uniDetT_; uniDetHz_ = uniDetHzT_; snapPan_ = true; riseLeft_ = riseLen_;
                     }
                     else { reset(); cur_ = &s; noteOn(nt, pendVel_, ag, s, true); beginBlock(s); }
                     if (off) noteOff();
@@ -891,10 +909,15 @@ public:
             const float kg = panSlow_ ? kGainSlow_ : kGain_;        // ~10 ms: pan moves with legato keys, no clicks;
             gL_ += kg * (gLt_ - gL_); gR_ += kg * (gRt_ - gR_);     // 40 ms: a unison stack re-sharing
             L[i] += y * gL_; R[i] += y * gR_;
+            if (!gate_ && quietSamples_ >= quietWindow_) break;
         }
-        // asleep when the envelopes are done and the loop has died away (-80 dB)
-        // (with the OUTPUT AMP on, as soon as it has closed after note off)
-        if (!gate_ && ((!env_[0].active() && !env_[1].active() && peak_ < 1e-4f) || (cur_ && cur_->amp.amt >= 1.0f && !ampEnv_.active()))) { active_ = false; bbd_.clear(); fbLp_ = fbOut_ = hpX_ = hpY_ = 0.0f; eqFb_.reset(); }
+        // Preserve the original peak and fully closed VCA exits.
+        if (!gate_ && (quietSamples_ >= quietWindow_ ||
+                       (!env_[0].active() && !env_[1].active() && peak_ < 1e-4f) ||
+                       (cur_ && cur_->amp.amt >= 1.0f && !ampEnv_.active())))
+        {
+            active_ = false; bbd_.clear(); fbLp_ = fbOut_ = hpX_ = hpY_ = 0.0f; eqFb_.reset();
+        }
         if (bad_ || !std::isfinite(peak_)) { bad_ = false; reset(); }   // went non-finite (should not happen): start clean
     }
 
@@ -1001,7 +1024,14 @@ private:
         drift_ += (driftTarget_ - drift_) * kDrift_;
         const float driftSt = drift_ * a * 0.01f;
         uniDet_ += kUni_ * (uniDetT_ - uniDet_);                              // a re-shared stack glides (~7 ms)
-        const float common = pitchNow_ + bendSt + driftSt + uniDet_;
+        uniDetHz_ += kUni_ * (uniDetHzT_ - uniDetHz_);
+        float uniHzSt = 0.0f;
+        if (std::fabs(uniDetHz_) > 1e-5f)
+        {
+            const float baseHz = std::max(16.0f, mpc::dsp::midiToHz(mpc::clamp(pitchNow_ + bendSt, 0.0f, 127.0f)));
+            uniHzSt = 12.0f * std::log2(mpc::clamp(1.0f + uniDetHz_ / baseHz, 0.92f, 1.08f));
+        }
+        const float common = pitchNow_ + bendSt + driftSt + uniDet_ + uniHzSt;
         // the VCO model (as in a UB-Xa voice: oscillators that never quite agree): exciter 1, exciter 2 and the resonator
         // clock each wander on their own (+-3 ct, a new target every 0.5..2 s, ~0.4 s glide) plus a fast jitter (noise FM,
         // ~0.6 ct rms below 15 Hz). Independent per oscillator: the exciters and the loop slowly phase against each other,
@@ -1029,17 +1059,20 @@ private:
             heatD_ = 1.0f + 12.0f * s.heat; heatBias_ = 0.3f * s.heat; heatTb_ = mpc::dsp::fastTanh(heatBias_); heatSq_ = std::sqrt(heatD_);
         }
 
-        // feedback low-pass (one pole, TPT)
-        const float fc = mpc::clamp(s.fbCut * std::exp2(lfo * s.lfoFbCut * 2.0f + 0.12f * a * tol_[kTFbCut]), 20.0f, 0.45f * (float)sr_);
+        // the BBD clock & stage-fidelity filter: total loop delay = 1 / f0 (polarity -: half a period).
+        // Each (chip, selected stages) pair uses its exact pre-cached 5th-order Holters-Parker filter table so
+        // 64..4096 stages progress smoothly from dark/gloomy lo-fi to bright hi-fi with exact phase compensation,
+        // and fbLp_ adds a clock-tracking Nyquist guard (0.42 * F_bbd) to prevent low-stage aliasing resonance.
+        bbd_.setChipAndStage(s.bbdChip, stagesSel_);
+        const double maxClk = (s.bbdChip == bbd::kChipHiFi) ? (kMaxClock * 2.0) : kMaxClock;
+        const double f0 = mpc::dsp::midiToHz(mpc::clamp(resNote, 0.0f, 127.0f));
+        dbgF0_ = f0;
+        const double fBbdEst = (double)stagesNow_ * f0;
+        const float nyqCap = (float)std::max(140.0, 0.42 * fBbdEst);
+        const float fc = std::min(mpc::clamp(s.fbCut * std::exp2(lfo * s.lfoFbCut * 2.0f + 0.12f * a * tol_[kTFbCut]), 20.0f, 0.45f * (float)sr_), nyqCap);
         const float g = std::tan(kPi * fc / (float)sr_);
         fbG_ = g / (1.0f + g);
 
-        // the BBD clock: total loop delay = 1 / f0 (polarity -: half a period, the inverted loop sounds at f0).
-        // Not the bucket chain: the BBD's filters, the feedback low-pass, one sample. (The FB TRACK peak EQ sits at f0:
-        // no phase there; the 0.5 Hz DC block's lead is left out on purpose: the harmonics, which set the heard pitch,
-        // stay true.)
-        const double f0 = mpc::dsp::midiToHz(mpc::clamp(resNote, 0.0f, 127.0f));
-        dbgF0_ = f0;
         const double period = (s.pol == 1 ? 0.5 : 1.0) / f0;
         const double w = 2.0 * M_PI * f0 / sr_;
         const std::complex<double> z = std::exp(std::complex<double>(0.0, -w));
@@ -1049,22 +1082,22 @@ private:
         const double rest = bbd_.filterPhaseDelay(f0) - std::arg(hLp) / (2.0 * M_PI * f0) + 1.0 / sr_;
         const double chain = std::max(period - rest, 4.0 / sr_);
         bool jump = clockNow_ <= 0.0;
-        // the clock bounds the cost: past kMaxClock the chain halves; when a doubled chain would run below 80 % of it
+        // the clock bounds the cost: past maxClk the chain halves; when a doubled chain would run below 80 % of it
         // (hysteresis: no flapping) it grows back towards the selected length (a bend / glide / LFO that went up and came
-        // down again). (It used to wait for half of kMaxClock: a note whose own clock sits in the top half - which note-on
+        // down again). (It used to wait for half of maxClk: a note whose own clock sits in the top half - which note-on
         // picks - never got its length back after a bend; MPC, kMaxClock 48: 512 stages before, 256 after)
-        while (2.0 * stagesNow_ / (chain * sr_) > kMaxClock && stagesNow_ > 64) { stagesNow_ >>= 1; bbd_.resizeKeep(stagesNow_); jump = true; }
-        while (stagesNow_ < stagesSel_ && 4.0 * stagesNow_ / (chain * sr_) < 0.8 * kMaxClock) { stagesNow_ <<= 1; bbd_.resizeKeep(stagesNow_); jump = true; }
-        const double clockTarget = std::min(2.0 * stagesNow_ / (chain * sr_), kMaxClock);
+        while (2.0 * stagesNow_ / (chain * sr_) > maxClk && stagesNow_ > 64) { stagesNow_ >>= 1; bbd_.resizeKeep(stagesNow_); jump = true; }
+        while (stagesNow_ < stagesSel_ && 4.0 * stagesNow_ / (chain * sr_) < 0.8 * maxClk) { stagesNow_ <<= 1; bbd_.resizeKeep(stagesNow_); jump = true; }
+        const double clockTarget = std::min(2.0 * stagesNow_ / (chain * sr_), maxClk);
         if (jump) clockNow_ = clockTarget;
         clockStep_ = (clockTarget - clockNow_) / 16.0;
 
-        // When the bucket chain hits its floor (4 samples) or the clock ceiling (kMaxClock), the loop's actual period
+        // When the bucket chain hits its floor (4 samples) or the clock ceiling (maxClk), the loop's actual period
         // is longer than 1/f0 and its real resonant mode sits below f0. Pointing the FB TRACK peak EQ at the
         // unreachable f0 over-boosts that lower mode past unity (infinite self-oscillation that defeats REL DAMP).
         // Past that ceiling, drop the EQ boost to 0 dB (loop magnitude <= 1 everywhere) and match REL DAMP to the
         // actual loop period; unclamped notes are completely untouched.
-        const bool clamped = (period - rest < 4.0 / sr_) || (2.0 * stagesNow_ / (chain * sr_) > kMaxClock);
+        const bool clamped = (period - rest < 4.0 / sr_) || (2.0 * stagesNow_ / (chain * sr_) > maxClk);
         double eqPeriod = period;
         if (clamped)
         {
@@ -1072,30 +1105,35 @@ private:
             eqPeriod = actualChain + rest;
         }
 
+        // Require at least two loop periods of continuous quiet, even on low notes.
+        quietWindow_ = (int)std::ceil(sr_ * std::max(0.040, 2.0 * eqPeriod));
+
         // FB TRACK: a peak EQ at f0 gives back the loop's loss there; the per-pass feedback is scaled so every note
-        // decays like C3. At 0 %: the plain BBD loop.
-        const double loss = std::max(0.25, bbd_.filterGain(f0) * std::abs(hLp * hHp));
-        double eqGiveBack = clamped ? 0.0 : (double)s.fbTrack;   // no peak-EQ boost once the chain is clamped
+        // decays like C3. In deep filter stopbands (e.g. 64 stages / SAD1024 on high notes), taper the EQ boost cleanly
+        // so passband frequencies below f0 are never pushed past unity (prevents excessive low-stage resonance).
+        const double rawLoss = bbd_.filterGain(f0) * std::abs(hLp * hHp);
+        const double loss = std::max(0.25, rawLoss);
+        const double stopTaper = mpc::clamp((rawLoss - 0.15) / 0.35, 0.0, 1.0);
+        double eqGiveBack = clamped ? 0.0 : (double)s.fbTrack * stopTaper;
         // this card's loop: its loss per pass differs by up to +-10 % (ANALOG 100 %); after note off the loop always
         // decays, even when it self-oscillates while held
         float gNow = s.fb;
         if (!gate_) gNow = std::min(gNow, 0.999f);
         if (gNow < 1.0f) gNow = 1.0f - (1.0f - gNow) * (1.0f + 0.1f * a * tol_[kTLoss]);
-        // the knob blends each note's DECAY TIME evenly on a log scale between the raw loop (0 %: per pass fb x loss, at
-        // f0 passes a second) and every note decaying like C3 (100 %: fb^(C3 / f0) per pass, the loss given back by the
-        // EQ). Both ends as before; in between the rate is r0^(1-t) r1^t (it used to scale the EQ dB and the exponent
-        // linearly, so the top octave gained nothing until ~90 %: Eugene "no difference"). The flat feedback never goes
-        // above the knob's own gain (a flat gain > 1 grows the loop's lowest mode, see CLAUDE.md): the EQ at f0 gives back
-        // whatever more is needed, loss^u with u >= t, and gNow = g_t / loss^(1-u)
-        if (!clamped && gNow < 1.0f && gNow > 0.0f)
+        if (!clamped && gNow < 1.0f && gNow > 0.0f && stopTaper > 0.0)
         {
-            const double t = s.fbTrack, fb = gNow, r0 = -std::log(fb * loss) * f0, r1 = -std::log(fb) * kRefHz;
+            const double t = s.fbTrack * stopTaper, fb = gNow, r0 = -std::log(fb * loss) * f0, r1 = -std::log(fb) * kRefHz;
             const double gt = std::exp(-std::pow(r0, 1.0 - t) * std::pow(r1, t) / f0);
             eqGiveBack = loss < 1.0 ? std::clamp(1.0 - std::log(gt / fb) / std::log(loss), t, 1.0) : t;
             gNow = (float)(gt / std::pow(loss, 1.0 - eqGiveBack));
         }
-        eqFb_.setCoeffs(clamped ? mpc::dsp::BiquadCoeffs::identity()
-                                : mpc::dsp::BiquadCoeffs::peak(sr_, (float)std::min(f0, 0.45 * sr_), 1.0f, (float)(-20.0 * std::log10(loss) * eqGiveBack)));
+        // Progressive resonance width across stage counts: tighter/more focused in lower modes (64..256),
+        // smoothly widening towards open broadband resonance at 2048..4096 (no harsh Q=2 / +9 dB filter spikes).
+        static constexpr float kStageEqQ[bbd::kNumStageBins] = { 1.45f, 1.30f, 1.15f, 1.00f, 0.88f, 0.72f, 0.58f };
+        const float eqQ = kStageEqQ[bbd::stageBinOf(stagesSel_)];
+        const float eqDb = (float)std::min(6.0, -20.0 * std::log10(loss) * eqGiveBack);
+        eqFb_.setCoeffs(clamped || eqDb < 0.05f ? mpc::dsp::BiquadCoeffs::identity()
+                                                : mpc::dsp::BiquadCoeffs::peak(sr_, (float)std::min(f0, 0.45 * sr_), eqQ, eqDb));
         // REL DAMP: a hand on the string after note off. The knob is a decay time (T60), even by ear: 4 s x 0.01^d
         // (30 % ~1 s, 50 % 400 ms, 70 % 160 ms, 100 % 40 ms), the same for every note; the exciter's feed into the loop
         // (its own release) is muted at the same rate, or a long exciter release keeps the string ringing
@@ -1157,16 +1195,30 @@ private:
         mPk_[2] = std::max(mPk_[2], std::fabs(x));
         clockNow_ += clockStep_;
         fbNow_ += fbStep_;
-        // hiss follows the voice (a closing VCA): it fades with the loop after note off, so the card can sleep
-        const float hiss = s.hiss * 0.004f * rng_.nextBipolar() * (gate_ ? 1.0f : std::min(1.0f, peak_ * 30.0f));
-        const float y = bbd_.tick(x + fbOut_ + hiss, clockNow_);
+        // hiss & clock bleed follow the voice (a closing VCA): they fade with the loop after note off, so the card can sleep
+        const float actGate = gate_ ? 1.0f : std::min(1.0f, peak_ * 30.0f);
+        const float hiss = s.hiss * 0.004f * rng_.nextBipolar() * actGate;
+        float bbdIn = x + fbOut_ + hiss;
+        if (s.bbdComp > 0.0f) bbdIn = comp_.compress(bbdIn, s.bbdComp);
+        float y = bbd_.tick(bbdIn, clockNow_);
+        if (s.bbdComp > 0.0f) y = comp_.expand(y, s.bbdComp);
+        const float bleed = s.bbdBleed > 0.0f ? bbd_.clockBleed(clockNow_, s.bbdBleed, actGate) : 0.0f;
         fbLp_ += fbG_ * (y - fbLp_);
         const float hp = fbLp_ - hpX_ + hpR_ * hpY_;
         hpX_ = fbLp_; hpY_ = hp;
         const float eq = eqFb_.process(hp);
-        const float sat = mpc::dsp::fastTanh(eq * drive_) / drive_;
+        // Per-chip silicon loop saturation (derivative <= 1 everywhere -> strictly feedback-safe):
+        //  Juno-60: balanced symmetric; MN3005: warm even-harmonic asymmetry; SAD1024: gritty asymmetric bite; Hi-Fi: extra headroom
+        float sat;
+        switch (s.bbdChip)
+        {
+            case bbd::kChipMn3005: { const float d = drive_ * 1.12f; sat = (mpc::dsp::fastTanh(eq * d + 0.14f) - 0.139092f) / d; break; }
+            case bbd::kChipSad1024:{ const float d = drive_ * 1.28f; sat = (mpc::dsp::fastTanh(eq * d - 0.22f) + 0.216518f) / d; break; }
+            case bbd::kChipHiFi:   { const float d = drive_ * 0.72f; sat = mpc::dsp::fastTanh(eq * d) / d; break; }
+            default:               sat = mpc::dsp::fastTanh(eq * drive_) / drive_; break;
+        }
         fbOut_ = mpc::dsp::sanitize((s.pol == 1 ? -fbNow_ : fbNow_) * sat);
-        const float out = dc_.process((1.0f - s.mix) * exc + s.mix * y);
+        const float out = dc_.process((1.0f - s.mix) * exc + s.mix * (y + bleed));
         peak_ = std::max(std::fabs(out), peak_ * kPeak_);
         // OUTPUT FILTER: the finished voice (dry exciter + resonator), with its own envelope
         flt_[2].envStep();
@@ -1180,9 +1232,20 @@ private:
         }
         if (!std::isfinite(o)) { bad_ = true; return 0.0f; }      // a broken state: silent, cleared at the block's end
         if (o != out) peak_ = std::max(peak_, std::fabs(o));      // a resonant output filter rings on: the card sleeps after it
+        // Keep peak_ unchanged for hiss, clock bleed and voice stealing. Check both
+        // sides of the output filter so a ringing filter or a closed cutoff cannot
+        // hide a tail. Sparse grains can have silent gaps, so retain their old rule.
+        if (!gate_)
+        {
+            const bool quiet = std::fabs(out) < 1e-4f && std::fabs(o) < 1e-4f &&
+                               s.gr[0].mix <= 0.0f && s.gr[1].mix <= 0.0f &&
+                               !env_[0].active() && !env_[1].active();
+            quietSamples_ = quiet ? quietSamples_ + 1 : 0;
+        }
         return o;
     }
 
+    int quietSamples_ = 0, quietWindow_ = 0;
     double sr_ = 48000.0;
     int card_ = 0, slot_ = 0;
     float tol_[kNumTol] = {};
@@ -1201,6 +1264,7 @@ private:
     mpc::dsp::Biquad eqFb_;
     mpc::dsp::Xorshift32 rng_{ 0x5EEDu };
     bbd::Line bbd_;
+    bbd::Compander comp_;
     int stagesNow_ = 1024, stagesSel_ = 1024;
     float hpR_ = 0.9996f, hpX_ = 0, hpY_ = 0, fbLp_ = 0, fbOut_ = 0, fbG_ = 0.5f, fbNow_ = 0, fbStep_ = 0, drive_ = 1;
     double clockNow_ = 0, clockStep_ = 0;
@@ -1217,7 +1281,7 @@ private:
     // REL DAMP: the exciter's feed into the loop after note off
     float pressure_ = 0.0f, atSm_ = 0.0f;     // AFTERTOUCH: this note's own pressure, and the ramped value the routings get
     float dbgY_ = 0.0f;                                                   // the last output sample (tests)
-    float uniDet_ = 0.0f, uniDetT_ = 0.0f, uniPan_ = 0.0f, uniGain_ = 1.0f; int uniN_ = 1;   // UNISON place (setUnison)
+    float uniDet_ = 0.0f, uniDetT_ = 0.0f, uniDetHz_ = 0.0f, uniDetHzT_ = 0.0f, uniPan_ = 0.0f, uniGain_ = 1.0f; int uniN_ = 1;   // UNISON place (setUnison)
     float mPk_[3] = {};   // meters: peak of exciter 1, exciter 2 (after their levels) and of the resonator's input
     const LaneSet* cur_ = nullptr;           // the panel this card plays: the lane's, or mod_ when routings apply
     LaneSet mod_;

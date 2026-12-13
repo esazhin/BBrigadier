@@ -13,24 +13,29 @@
 namespace excite
 {
 
-// Juno-style stereo chorus: one short BBD per side (256 stages, MN3009-like), triangle LFO, the sides in antiphase.
+// Juno-style stereo chorus: one short BBD per side (64..1024 stages, default 256 = MN3009-like), triangle LFO in antiphase.
 class BbdChorus
 {
 public:
-    static constexpr int kStages = 256;
+    static constexpr int kStages = 256, kMaxStages = 1024;
     void prepare(double sr)
     {
         sr_ = sr;
-        for (auto& l : line_) l.prepare(sr, kStages, bbd::kJ60In, bbd::kJ60Out, kStages);
+        ns_ = kStages;
+        for (auto& l : line_) l.prepare(sr, ns_, bbd::kJ60In, bbd::kJ60Out, kMaxStages);
+        for (auto& c : comp_) c.prepare(sr);
         for (auto& f : fbLp_) f.setCutoff(5000.0f, sr);
         for (auto& f : aa_) f.setSampleRate(sr);
         for (auto& a : rc_) for (auto& f : a) f.setSampleRate(sr);
+        actK_ = (float)std::exp(-1.0 / (0.08 * sr));
         reset();
     }
     void reset()
     {
         for (auto& l : line_) l.clear();
-        fb_[0] = fb_[1] = 0.0f; for (auto& f : fbLp_) f.reset();
+        for (auto& c : comp_) c.reset();
+        fb_[0] = fb_[1] = 0.0f; actEnv_ = 0.0f;
+        for (auto& f : fbLp_) f.reset();
         for (auto& f : aa_) f.reset();
         for (auto& a : rc_) for (auto& f : a) f.reset();
         cnt_ = 0;
@@ -43,6 +48,15 @@ public:
     }
     // rate Hz, depth 0..1, timeMs = centre delay, fb 0..0.9
     void set(float rate, float depth, float timeMs, float fb) { rate_ = rate; depth_ = depth; timeMs_ = timeMs; fbAmt_ = fb; }
+    // v1.0 BBD chip bench: chip 0..3, stages 64..1024, compander 0..1, clock bleed 0..1
+    void setChip(int chip, int stages, float comp, float bleed)
+    {
+        for (auto& l : line_) l.setChip(chip);
+        stages = std::clamp(stages, 64, kMaxStages);
+        if (stages != ns_) { ns_ = stages; for (auto& l : line_) l.resizeKeep(ns_); }
+        compAmt_ = std::clamp(comp, 0.0f, 1.0f);
+        bleedAmt_ = std::clamp(bleed, 0.0f, 1.0f);
+    }
 
     // in: the chorus send (stereo); out: added into oL / oR (wet only)
     void process(const float* inL, const float* inR, float* oL, float* oR, int n, float ret)
@@ -53,22 +67,29 @@ public:
             ph_ += inc; if (ph_ >= 1.0f) ph_ -= 1.0f;
             const float tri = 4.0f * std::fabs(ph_ - 0.5f) - 1.0f;            // -1..1
             const float in[2] = { inL[i], inR[i] };
+            const float sigPk = std::max(std::fabs(in[0]) + std::fabs(fb_[0]), std::fabs(in[1]) + std::fabs(fb_[1]));
+            actEnv_ = std::max(sigPk, actEnv_ * actK_);
+            const float actGate = std::min(1.0f, actEnv_ * 30.0f);
             float y[2];
             for (int s = 0; s < 2; ++s)
             {
                 const float m = s ? -tri : tri;
                 const double ms = std::max(0.6, (double)timeMs_ * (1.0 + 0.9 * depth_ * m));
-                const double clock = 2.0 * kStages / (ms * 0.001 * sr_);
-                // clock-tracking filters as the delay has (0.4 x the clock): long times + depth run the 256 stages at a
-                // slow clock (20 ms at full depth: ~7 kHz) whose images would sing above the chorus; at the usual times
-                // the corner is above the BBD's own filters and changes nothing
+                const double clock = 2.0 * ns_ / (ms * 0.001 * sr_);
+                // clock-tracking filters as the delay has (0.4 x the clock): long times + depth run short stages at a
+                // slow clock whose images would sing above the chorus; at the usual times the corner is above the BBD's
+                // own filters and changes nothing
                 if ((cnt_ & 31) == 0)
                 {
                     const float fc = (float)std::min(0.4 * clock * sr_ * 0.5, 0.45 * sr_);
                     aa_[s].set(fc, 0.3f); rc_[s][0].set(fc, 0.3f); rc_[s][1].set(fc, 0.3f);
                 }
-                y[s] = line_[s].tick(aa_[s].process(in[s] + fb_[s], mpc::dsp::SVF::Mode::Lowpass), clock);
+                float bIn = aa_[s].process(in[s] + fb_[s], mpc::dsp::SVF::Mode::Lowpass);
+                if (compAmt_ > 0.0f) bIn = comp_[s].compress(bIn, compAmt_);
+                y[s] = line_[s].tick(bIn, clock);
+                if (compAmt_ > 0.0f) y[s] = comp_[s].expand(y[s], compAmt_);
                 y[s] = rc_[s][1].process(rc_[s][0].process(y[s], mpc::dsp::SVF::Mode::Lowpass), mpc::dsp::SVF::Mode::Lowpass);
+                if (bleedAmt_ > 0.0f) y[s] += line_[s].clockBleed(clock, bleedAmt_, actGate);
                 fb_[s] = fbAmt_ * mpc::dsp::fastTanh(fbLp_[s].process(y[s]));
             }
             oL[i] += ret * y[0]; oR[i] += ret * y[1];
@@ -79,8 +100,11 @@ public:
 private:
     double sr_ = 48000.0;
     bbd::Line line_[2];
+    bbd::Compander comp_[2];
     mpc::dsp::OnePoleLP fbLp_[2];
     float fb_[2] = {}, ph_ = 0.0f, rate_ = 0.5f, depth_ = 0.5f, timeMs_ = 4.0f, fbAmt_ = 0.0f;
+    float compAmt_ = 0.0f, bleedAmt_ = 0.0f, actEnv_ = 0.0f, actK_ = 0.9997f;
+    int ns_ = kStages;
     mpc::dsp::SVF aa_[2], rc_[2][2];
     unsigned cnt_ = 0;
 };
@@ -191,7 +215,7 @@ private:
 class BbdDelay
 {
 public:
-    static constexpr int kStages = 4096;
+    static constexpr int kStages = 4096, kMaxStages = 8192;
     static constexpr double kMaxMs = 4000.0;   // a synced 1/1 at 60 bpm (the FREE knob stops at 2 s); long = a slow, dark clock
     enum Mode { kEcho, kMultiTap, kPitchRamp, kSlap, kNumModes };
     // SLAP: one repeat, 40..180 ms, from a 1024-stage chain (MN3207 / MN3007 class) instead of 4096: for the same
@@ -203,27 +227,39 @@ public:
     void prepare(double sr)
     {
         sr_ = sr;
-        for (auto& l : line_) l.prepare(sr, kStages, bbd::kJ60In, bbd::kJ60Out, kStages);
+        for (auto& l : line_) l.prepare(sr, kStages, bbd::kJ60In, bbd::kJ60Out, kMaxStages);
+        for (auto& c : comp_) c.prepare(sr);
         for (auto& h : hp_) h.setCutoff(60.0f, sr);
         for (auto& f : aa_) f.setSampleRate(sr);
         for (auto& a : rc_) for (auto& f : a) f.setSampleRate(sr);
         for (auto& a : rcOut_) for (auto& f : a) f.setSampleRate(sr);
         for (auto& p : shift_) p.prepare(sr);
+        actK_ = (float)std::exp(-1.0 / (0.12 * sr));
         reset();
     }
     void reset()
     {
         for (auto& l : line_) l.clear();
+        for (auto& c : comp_) c.reset();
         for (auto& f : lp_) f.reset();
         for (auto& h : hp_) h.reset();
         for (auto& f : aa_) f.reset();
         for (auto& a : rc_) for (auto& f : a) f.reset();
         for (auto& a : rcOut_) for (auto& f : a) f.reset();
         for (auto& p : shift_) p.reset();
-        fb_[0] = fb_[1] = 0.0f; msNow_ = -1.0; trackCnt_ = 0; duckEnv_ = 0.0f;
+        fb_[0] = fb_[1] = 0.0f; msNow_ = -1.0; trackCnt_ = 0; duckEnv_ = 0.0f; actEnv_ = 0.0f;
         det_ = swFast_ = swSlow_ = 0.0f; swG_ = 1.0f; swPh_ = 1.0f; swState_ = 0; swArmed_ = true;
         applyMode();                      // a cleared delay takes the wanted mode at once (no switch fade)
         sw_ = 1.0f; swDir_ = 0;
+    }
+    // v1.0 BBD chip bench: chip 0..3, stages 512..8192, compander 0..1, clock bleed 0..1
+    void setChip(int chip, int stages, float comp, float bleed)
+    {
+        for (auto& l : line_) l.setChip(chip);
+        stages = std::clamp(stages, 512, kMaxStages);
+        if (stages != userStagesWant_) { userStagesWant_ = stages; swDir_ = -1; }
+        compAmt_ = std::clamp(comp, 0.0f, 1.0f);
+        bleedAmt_ = std::clamp(bleed, 0.0f, 1.0f);
     }
     // timeMs, fb 0..1.1 (above 1: runaway held by the saturator), toneHz, mod 0..1, ping-pong
     void set(double timeMs, float fb, float toneHz, float mod, bool ping)
@@ -303,6 +339,9 @@ public:
             float x[2];
             if (ping_) { x[0] = 0.5f * (inL[i] + inR[i]) + fb_[1]; x[1] = fb_[0]; }   // repeats cross sides
             else { x[0] = inL[i] + fb_[0]; x[1] = inR[i] + fb_[1]; }
+            const float sigPk = std::max({ std::fabs(inL[i]), std::fabs(inR[i]), std::fabs(fb_[0]), std::fabs(fb_[1]) });
+            actEnv_ = std::max(sigPk, actEnv_ * actK_);
+            actGate_ = std::min(1.0f, actEnv_ * 30.0f);
             float y[2];
             if (mode_ == kMultiTap) multiTap(x, y, clock);
             else if (mode_ == kSlap)
@@ -354,16 +393,17 @@ private:
     // the chain for the mode now playing: its length and taps (cleared: the old contents belong to another length)
     void applyMode()
     {
-        mode_ = modeWant_; pat_ = patWant_;
-        ns_ = mode_ == kSlap ? kSlapStages : kStages;
+        mode_ = modeWant_; pat_ = patWant_; userStages_ = userStagesWant_;
+        ns_ = mode_ == kSlap ? std::min(userStages_, kSlapStages) : userStages_;
         if (mode_ == kMultiTap)
         {
             const TapPattern& p = kTapPatterns[pat_];
-            ns_ = p.stages;
+            ns_ = (pat_ == 0 && userStages_ == kStages) ? p.stages : userStages_;
             for (int k = 0; k < p.n; ++k) patSt_[k] = std::max(1, (int)std::lround(p.pos[k] * ns_));
             for (auto& l : line_) l.setTaps(patSt_, p.n);
         }
         for (auto& l : line_) { l.setStages(ns_); l.clear(); }
+        for (auto& c : comp_) c.reset();
         for (auto& a : rcOut_) for (auto& f : a) f.reset();
         for (auto& p : shift_) p.reset();
         fb_[0] = fb_[1] = 0.0f;
@@ -377,11 +417,18 @@ private:
     // a chain's sample: with SWELL on also its lookahead tap (the end is the same value tick() gives)
     float lineTick(int s, float in, double clock)
     {
-        if (swellMs_ <= 0.0f) return line_[s].tick(in, clock);
-        float pre[bbd::Line::kMaxTaps] = {};
-        const float y = line_[s].tickTaps(in, clock, pre);
-        if (s == 0) det_ = 0.0f;
-        det_ += std::fabs(pre[0]);
+        if (compAmt_ > 0.0f) in = comp_[s].compress(in, compAmt_);
+        float y;
+        if (swellMs_ <= 0.0f) y = line_[s].tick(in, clock);
+        else
+        {
+            float pre[bbd::Line::kMaxTaps] = {};
+            y = line_[s].tickTaps(in, clock, pre);
+            if (s == 0) det_ = 0.0f;
+            det_ += std::fabs(pre[0]);
+        }
+        if (compAmt_ > 0.0f) y = comp_[s].expand(y, compAmt_);
+        if (bleedAmt_ > 0.0f) y += line_[s].clockBleed(clock, bleedAmt_, actGate_);
         return y;
     }
     // the lookahead taps: kLookMs before the end (before each pattern tap), in stages at the current clock
@@ -428,8 +475,12 @@ private:
         float t[2][bbd::Line::kMaxTaps] = {};
         for (int s = 0; s < 2; ++s)
         {
-            float e = line_[s].tickTaps(aa_[s].process(x[s], mpc::dsp::SVF::Mode::Lowpass), clock, t[s]);
+            float inS = aa_[s].process(x[s], mpc::dsp::SVF::Mode::Lowpass);
+            if (compAmt_ > 0.0f) inS = comp_[s].compress(inS, compAmt_);
+            float e = line_[s].tickTaps(inS, clock, t[s]);
+            if (compAmt_ > 0.0f) e = comp_[s].expand(e, compAmt_);
             e = rc_[s][1].process(rc_[s][0].process(e, mpc::dsp::SVF::Mode::Lowpass), mpc::dsp::SVF::Mode::Lowpass);
+            if (bleedAmt_ > 0.0f) e += line_[s].clockBleed(clock, bleedAmt_, actGate_);
             fb_[s] = fbAmt_ * mpc::dsp::fastTanh(hp_[s].process(lp_[s].process(e)));
         }
         float w[2] = { 0.0f, 0.0f };
@@ -451,6 +502,7 @@ private:
 
     double sr_ = 48000.0, msNow_ = -1.0, msTarget_ = 375.0, timeIn_ = 375.0, slapMs_ = 90.0;
     bbd::Line line_[2];
+    bbd::Compander comp_[2];
     mpc::dsp::OnePoleLP lp_[2];
     mpc::dsp::OnePoleHP hp_[2];
     float peak_ = 0.0f;
@@ -458,8 +510,9 @@ private:
     BbdShifter shift_[2];
     unsigned trackCnt_ = 0;
     float fb_[2] = {}, fbAmt_ = 0.4f, mod_ = 0.2f, wph_ = 0.0f;
+    float compAmt_ = 0.0f, bleedAmt_ = 0.0f, actEnv_ = 0.0f, actGate_ = 0.0f, actK_ = 0.9998f;
     bool ping_ = true;
-    int mode_ = kEcho, modeWant_ = kEcho, pat_ = 0, patWant_ = 0, ns_ = kStages, swDir_ = 0;
+    int mode_ = kEcho, modeWant_ = kEcho, pat_ = 0, patWant_ = 0, ns_ = kStages, userStages_ = kStages, userStagesWant_ = kStages, swDir_ = 0;
     float sw_ = 1.0f, spread_ = 0.8f;
     int patSt_[kMaxPatternTaps] = {};
     static constexpr double kLookMs = 10.0;               // SWELL: the detector's lookahead

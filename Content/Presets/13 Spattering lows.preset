@@ -1,5 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
-name = Spattering Strings
+name = Spattering lows
 exnoise = 70
 exlvl = 68.6363602
 eatt = 57.3999901
@@ -49,3 +49,5 @@ mode = 1
 chdepth = 75.4545441
 chtodl = 25.90909
 skin = 2
+master = -6.6
+master_hq = -4.5

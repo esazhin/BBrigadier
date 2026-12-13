@@ -20,7 +20,7 @@ Windows is the priority because it has more users. A Mac build (VST3 / AUv2) is 
   - These files belong to the skin agent. Do not edit them; ask Eugene to route editor work to that agent.
 - **Third-party code:**
   - `external/`: CloudSeedCore, simde, fmt (see `external/VENDORED.md`, which also lists the local patches).
-  - `../Sixteen04/desktop/external/`: the Surge sst-* libraries (GPL-3.0) and the CLAP headers.
+  - `external/`: the Surge sst-* libraries (GPL-3.0) and the CLAP headers.
   - The release is GPL-3.0, which is allowed (CLAUDE.md, licence rule).
 - **Factory presets** are runtime files (`Content/Presets/*.preset`, `src/preset_file.h`).
   - The plugin looks in `<plugin folder>/Content/Presets`, then `$BBRIGADIER_PRESETS`, then `~/.local/share/BBrigadier/Presets`.

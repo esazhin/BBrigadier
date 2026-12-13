@@ -1,11 +1,11 @@
 # ExciteBBD: working notes for Claude
 
-Exciter / BBD-resonator synth (reference: Morphor ECHON 6). Same pattern as `../Sixteen04`: one engine on the MPC SDK's
+Exciter / BBD-resonator synth (reference: Morphor ECHON 6). One engine on the MPC SDK's
 `mpc::Plugin` (`src/ExciteBBD.cpp`), a CLAP wrapper for the desktop (`desktop/clap_entry.cpp`, `EXCITEBBD_DESKTOP`).
 Read README.md for the design.
 NAME (2026-12-09): shown as BBrigadier (CLAP name, PluginInfo / plugin.json name). Code, files and ids stay ExciteBBD /
 org.excitebbd.excitebbd / uid EBBD. On the MPC the name IS the folder ("esazhin - VST - BBrigadier"), native lib
-build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote export takes BBrigadier. Not a git repo yet; SDK + CLAP headers come from `../Sixteen04` (build scripts).
+build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote export takes BBrigadier. SDK and CLAP are pinned under external/. See README.md for setup.
 
 ## Rules
 - Parameters are APPEND-ONLY once anything is shared (ids and order). Index 0 gets wiggled by the MPC host.
@@ -207,13 +207,12 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   ringing one) attacks no faster than kRetrigMs (3 ms); from silence exactly as set. Eugene's Wail (Amp Env on, attack
   0.16 ms) clicked on every re-played note: the amp VCA stepped back up on a ringing loop (217 x the hiss in > 8 kHz).
   A sound that drops to silence exactly at C3 = an L-R (one channel inverted) monitoring chain: Spread By Key centres C3.
-- MPC BUILD (2026-12-08): plugin.json at the project root (uid EBBD, numInputs 2, version 0.8.0); from ../Sixteen04/sdk:
-  `python3 tools/build.py "<ExciteBBD path>"` -> build/esazhin - VST - ExciteBBD (arm32 + arm64, -std=c++17: keep src
-  C++17), then `.sdk-tools/host_sim "<ExciteBBD>/build/native/excitebbd.so" test --seconds 4 --notes 48,52,55,60
-  --block 32|128|512` (all PASS, no WARN). The MPC screen is the SDK's generated default (24 tabs) until a skin exists.
+- MPC BUILD from project root after submodule setup and patching:
+  `python3 external/mpc-sdk/tools/build.py .`, then `external/mpc-sdk/.sdk-tools/host_sim build/native/bbrigadier.so test --seconds 4 --notes 48,52,55,60 --block 128`.
+  Use `external/mpc-sdk/tools/mpc_remote.py` for device commands.
   CPU on the device: src/cpu_log.h (MPC build only) writes excitebbd-cpu.txt in the plugin folder every 5 s (preset,
   cards, avg / peak % of the block); fetch with `mpc_remote.py <ip> export ExciteBBD --out <dir>`.
-  Deploy exactly as Sixteen04 (its CLAUDE.md): Live III 192.168.50.158, --drive 1 (nvme), `update`/`add` then ONE
+  Deployment target: MPC Live III internal drive, `--drive 1`, `update`/`add` then ONE
   `restart`, ONLY with Eugene's yes for that install, remind him to save his project first.
   Browser image: skins/browser_images/soundsmode.png (270 x 110, confirmed 2026-12-09). MEASURED on the Live III
   (2026-12-09, excitebbd-cpu.txt): Cello 8 cards avg 13.9 % / peak 20.3 % of the block (~1.7 % per card); 16 voices
@@ -274,8 +273,7 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   engine change = 25 ms fade out, apply, 60 ms in; CloudSeed is never cleared on the audio thread (~26 MB memset).
   Trims to CLOUD: Plate x1.7, Hall x0.4 (wet energy). CPU (desktop): Cloud 1 % (Spoon, 4 lines) .. 4.8 % (Silo, 12),
   Surge ~0.2 %. Off by default (factory presets bit-identical). Cloud falls back to Plate above 96 kHz.
-- MPC BUILD NOW C++20 + third-party includes: plugin.json "cxxStd" / "includeDirs" (keys added to ../Sixteen04/sdk
-  tools/build.py 2026-12-09, -isystem). Surge on ARM goes through external/simde; fmt header-only (external/fmt,
+- MPC BUILD NOW C++20 + third-party includes: mpc-build.json "cxxStd" / "includeDirs" (external/patches/mpc-sdk-build-options.patch). Surge on ARM goes through external/simde; fmt header-only (external/fmt,
   FMT_HEADER_ONLY). Desktop scripts add -isystem sst-effects + external/CloudSeedCore. The old "MPC = C++17, CLEAN
   only" rule is lifted for the reverb (Eugene: the MPC build ships GPL anyway).
 - ENVELOPE DELAY FIRST-NOTE FIX (2026-12-10): Voice::noteOn() now calls setEnvTimes(s) (extracted from envPan()) BEFORE
@@ -293,7 +291,8 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
     sends rising into Delay & Chorus from below, and ringed aqua-glass late returns into Cauldron Ports 3 & 4.
   - Header `< DICE >` randomizer rolls full-range values + ~50%-active mod matrix slots (using canMap() targets), keeps
     a 32-step roll history (`<` back, `>` new roll), writes via EditorHost::gesture/setNorm, and excludes Master,
-    Quality, Skin, Split Key, Overlap, Voices, Ext In, plus hidden legacy kAmpOn/kBlend. `render randomroll 200` checks
+    Quality, Skin, Split Key, Overlap, Voices, Keep Low, Ext In, plus hidden legacy kAmpOn/kBlend, and resets OUTPUT/MIX
+    Level Out (`kLevel`) to its `-6.0 dB` default on every roll (`diceDefaultLane`). `render randomroll 200` checks
     200 full-range rolls (worst pre-clip peak 2.701, worst clipped 1.0000, 0 NaNs/Infs/runaways).
   - MPC skin regenerated (31 tabs <= 32 cap, 0 errors/warnings in `validate.py --strict`, PASS in `host_sim` 32/128/512):
     adds A/B GRAIN (F1), updates A/B OUT (`Cauldron Mix`), updates CAULDRON + adds CA HARM & MASTER (F6) with a
@@ -309,12 +308,11 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   * Local patch in `external/clap-wrapper/src/wrapasvst3.h` (`iid` -> `_iid` in `DEFINE_INTERFACES` for vst3sdk 3.8.1).
   * Windows editor: `ebui::Win32Window` in `desktop/editor.h` runs on the host GUI thread (`WM_TIMER` + `WM_PAINT`,
     zero-flicker 32-bit DIBSection + Cairo, HiDPI `guiScale`), statically linked against `desktop/build-win-deps`
-    (zlib + libpng + pixman + cairo 1.18.2 with Win32 GDI fonts, built by `desktop/build_win_cairo.sh` in a spaceless
+    (zlib + libpng + freetype + pixman + cairo 1.18.2 with FreeType vector fonts, built by `desktop/build_win_cairo.sh` in a spaceless
     stage dir because `Claude projects` has a space that breaks pkg-config). Zero non-Windows DLL imports (UCRT +
     GDI32/USER32/KERNEL32/SHELL32/ole32 only; `-static -static-libgcc -static-libstdc++` without trailing `-Wl,-Bdynamic`).
   * `src/preset_file.h` uses `FindFirstFileA` on `_WIN32` and searches `../Resources/Content/Presets` (VST3 bundles) +
     `%APPDATA%/BBrigadier/Presets`. `src/master_reverb.h` guards `strcpy_s` with `!defined(_WIN32)` (MinGW declares it).
-  * Note: `/home/eugene/.local/bin/cmake` is a broken pip shim; scripts prefer `/usr/bin/cmake`.
 - BBD RESONATOR HIGH-NOTE INFINITE RESONANCE FIX (2026-12-10, Eugene report on MPC `Hollow Reed` B4..G7):
   * In `Voice::control()` (`src/voice.h`), when the BBD bucket chain clamps at its 4-sample floor or `kMaxClock` ceiling
     (`pol = -` starts around MIDI 94, or `B4` with `resTune > 0`), the loop's real resonant pitch drops below `f0`,
@@ -323,3 +321,52 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   * Fix: once `clamped` is true, drop `eqFb_` to flat identity (`0 dB`, loop magnitude strictly `<= 1` everywhere) and
     compute `REL DAMP` against `actualChain + rest`. Unclamped notes (including all factory presets, `pitch 2 0/1`, and
     intentional `fb >= 100%` self-oscillation) stay 100% bit-identical; verified 0/4480 stuck cases + covered in `regress`.
+- VERSION 1.0.0: 16 VOICES/LANE (32 CARDS) + BBD CHIP LAB ACROSS RESONATOR, CHORUS & DELAY (2026-12-10):
+  * `ExciteBBD::kVoicesPerLane = 16` (`kVoices` 0..16, default 8; cards 0..7 per lane preserve their v0.9 Analog seeds
+    and `kPos[16]` preserves slots 0..7; `kMaxLaneParams = 224`).
+  * `src/bbd.h`: `kMaxStages = 8192`; 4 lock-free frequency-scaled 5th-order chip filter tables pre-cached in `prepare()`
+    (`Juno-60` 1.00x, `MN3005` 0.62x, `SAD1024` 0.36x, `Hi-Fi` 1.65x with 2x `kMaxClock` ceiling); NE570-style 2:1 / 1:2
+    `bbd::Compander` (steady-state round-trip gain <= 1.0, feedback-safe, 0% = exact bypass); filter-attenuated
+    `Line::clockBleed()`.
+  * Parameters (462 total): Resonator `kStages` expanded to 7 steps (`64..4096`, factory presets shifted +2) + lane
+    `kBbdChip`, `kBbdComp`, `kBbdBleed`; globals `kChChip`, `kChStages` (`64..1024`), `kChComp`, `kChBleed` and
+    `kDlChip`, `kDlStages` (`512..8192`), `kDlComp`, `kDlBleed` wired into `BbdChorus` & `BbdDelay` (`src/fx.h`).
+  * Desktop UI: `MAIN | CHIP` tabs on `BBD RESONATOR` & `BBD CHORUS`, `ECHO | MODE | VCA | CHIP` on `BBD DELAY` (bucket
+    conduits sized cleanly before tabs), adaptive 4–7 bucket mechanical stage counters, 2x8 Edison-lamp `VOICES` rack.
+  * MPC UI: 32nd tab `BBD LAB` (`fnKeyIndex=2, fnKeySubIndex=4`, 4x4 grid: Lane A / Lane B / Chorus / Delay rows with
+    baked `Juno/3005/1024/HiFi` radio labels) + rotary `BBD Stages` gauge on `A/B RESON`. All 11 unchanged baseline WAVs
+    bit-identical; `regress`, `render_mpc regress`, ASan `regress`, `pitch`, `stress`, `randomroll 200`, `validate.py --strict`,
+    and `host_sim 32/128/512` all pass with 0 failures.
+- WINDOWS CUBASE 15 UI SCALING & STEAMWORKS PERFORMANCE FIX (2026-12-11, Eugene report on v0.9):
+  * Embedded FreeType vector fonts (`desktop/font_assets.h`, Titillium Web Regular & Bold, SIL OFL 1.1, linked via
+    static `libfreetype.a` on Windows and `freetype2` on Linux, `CAIRO_HINT_METRICS_OFF`) replace Win32 GDI `Sans`
+    fallback (which used bitmap `MS Sans Serif` and clipped glyph tops under `cairo_scale > 1.0`). Verified under Wine
+    at 1.0x and 2.0x (`2960x1916`) with zero text clipping and zero extra Windows DLL dependencies.
+  * 5-6x Steamworks & Digital rendering speedup (`56 ms -> 9.1 ms` at 1x, `108 ms -> 21.1 ms` Linux / `23.2 ms` Wine at
+    2x; Digital 2x `46.3 ms -> 8.3 ms`): tight-clipped `cairo_push_group` on dimmed controls (was allocating 15 full-window
+    22.7 MB RGBA surfaces/frame), switched dynamic sprites from CPU Lanczos `CAIRO_FILTER_BEST` to SIMD `CAIRO_FILTER_BILINEAR`,
+    cached static chassis `bgCache_` at native `(pixW, pixH)` (`CAIRO_FORMAT_RGB24`, 1:1 opaque `CAIRO_OPERATOR_SOURCE`
+    blit with deferred 160 ms re-rasterization during live corner-resizing), and coalesced Win32 `WM_MOUSEMOVE` drag redraws
+    to 60 fps + hover-change gating.
+- v1.0.0 FINAL POLISH (2026-12-11, 484 engine params / 485 CLAP params, 25 factory presets):
+  * Quick Mute & Symmetrical Exciters: appended lane `kEx1On` (`ex1on`, default On) & `kLaneMute` (`lmute`, default Off,
+    8 ms smooth fade pre-FX sends). Clicking active `LANE A`/`B` tab or right-clicking toggles mute (crossed-out bronze
+    bucket in Steamworks/Steampunk); `EXCITER 1` adds `EXT` tab so `OSC`/`WAVE` mirror `EXCITER 2` with the same ball valve.
+  * BBD Stage Fidelity Ladder & Silicon Personalities (`src/bbd.h`, `src/voice.h`): pre-cached 4 chips x 7 stage bins
+    (`64..4096`, `kStageScale = 0.24..1.85` < `0.43 * fs`) with exact analytical phase delay, clock-tracking Nyquist guard
+    on `fbLp_` + stopband taper & `Q=2` on `eqFb_` (eliminates 64-stage resonance), per-chip pole/saturation voice (`Juno-60`,
+    `MN3005`, `SAD1024`, `Hi-Fi`), and post-filter PCB-coupled `clockBleed()`.
+  * Per-Lane Cascaded Modern Tube / Edison Bulb Amp (`src/tube.h`, 9 lane params `kPreTube..kTubeSag`): 2x oversampled +
+    1st-order ADAA cascaded preamp (`12AX7`/`12AU7`/`EF86`/`6SN7`, Soldano/Bogner/Revv-inspired cold-clipper tight low end) ->
+    Baxandall 3-band EQ -> push-pull power amp (`6L6`/`EL34`/`KT88` with shared-rail stereo Sag & Presence) or real thermal
+    tungsten filament limiter (`Edison`); zero-CPU bypass when idle; desktop `BBD RESONATOR` `MAIN | CHIP | TUBE` with live
+    red-zone VU gauges (`PRE`, `AMP`); duplicate `BBD Hiss` removed from `MAIN`.
+  * Strict `Lane Mode = Channel`: Ch 1 -> Lane A, Ch 2 -> Lane B, Ch 3-16 ignored.
+  * 16-Voice OB-Xa Dynamic Unison (`src/voice.h` `setUnison`/`envPan`): alternating detune polarity across L/R pairs,
+    `n^-0.25` analog summing weight, wall-to-wall stereo fan, tamed key-spread on stacks, and subtle analog CV-offset linear
+    Hz floor for immediate sub-bass A0 swell. `06 Cello - Go Low!.preset` updated to 16v Dynamic unison + subtle KT88 weight;
+    `25 Busy Radio Space.preset` added; `< DICE >` excludes `kKeepLow`/`kEx1On`/`kLaneMute` and resets `kLevel` to `-6 dB`.
+  * MPC 32-tab skin regenerated (`tools/make_mpc_skin.py`): dedicated `A TUBE` / `B TUBE` pages in F3 (with per-lane BBD
+    chip bench on Row 4), Chorus/Delay chip benches moved onto Row 4 of `CHORUS`/`DELAY`, `Lane Mode`/`Split`/`Overlap` +
+    `Lane Mute` on `A/B VOICE` & `A/B OUT`. All tests pass (`regress`, `render_mpc regress`, ASan `regress`, `pitch`,
+    `stress`, `unistress`, `randomroll 200`, `clap_play`, `validate.py --strict`, `host_sim 32/128/512`).

@@ -6,3 +6,4 @@ erel = 400
 fb = 81.742569
 pol = 1
 fbcut = 5000
+master = -16.2

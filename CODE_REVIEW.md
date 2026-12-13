@@ -76,7 +76,7 @@ In `src/bbd.h:41-45` and `src/bbd.h:178-235`:
 4. **Loop compensation & `BiquadCoeffs::peak` (`src/voice.h:887-935`)**:
    - Uses `std::exp(std::complex<double>(0, -w))` + 2 complex divisions for a 1-pole LP/HP whose magnitude and phase are trivial real trig (`atan2(al*sin(w), 1 - al*cos(w))`).
    - FB TRACK runs up to **8 double `log`/`pow`/`exp`** calls with no fast path for the two most common values (`fbTrack == 0` → bypass `eqFb_` per sample; `fbTrack == 1` → `eqGiveBack = 1`, `gNow = exp2(log2(fb) * kRefHz / f0)`).
-   - Line 925 computes `-20.0 * std::log10(loss) * eqGiveBack` only for `BiquadCoeffs::peak()` (`../Sixteen04/sdk/framework/dsp/biquad.h:59-64`) to immediately undo it via `std::pow(10.0f, gainDb / 40.0f)` AND recompute `cos(w)`/`sin(w)` for the exact same `w` computed 38 lines earlier.
+   - Line 925 computes `-20.0 * std::log10(loss) * eqGiveBack` only for `BiquadCoeffs::peak()` (`external/mpc-sdk/framework/dsp/biquad.h:59-64`) to immediately undo it via `std::pow(10.0f, gainDb / 40.0f)` AND recompute `cos(w)`/`sin(w)` for the exact same `w` computed 38 lines earlier.
    - `REL DAMP` runs 3 double `std::pow(10.0, ...)` calls every 16 samples during release; `t60` and `muteK_` only depend on `s.relDamp`.
 5. **Per-sample unnecessary work in `Voice::sample()` / `render()`**:
    - `HEAT` (`src/voice.h:973-975`): computes `std::sqrt(d)`, `fastTanh(bias)`, and `/ std::sqrt(d)` **every sample** instead of in `control()`.
@@ -104,7 +104,7 @@ In `src/fx.h:107-151`:
 
 ### 1.7 Heavy Coupling to Slow SDK Primitives on Every Audio Block
 
-Inspecting `../Sixteen04/sdk/framework/mpc_plugin.h` reveals hidden per-block overhead (750 Hz on a 64-sample MPC buffer):
+Inspecting `external/mpc-sdk/framework/mpc_plugin.h` reveals hidden per-block overhead (750 Hz on a 64-sample MPC buffer):
 - `mpc::Plugin::values_` is `std::vector<std::atomic<float>*>` (`mpc_plugin.h:364, 620`): **381 separate heap allocations** scattered across the heap.
 - `get(i)` invokes `params_[i].toPlain(getNormalised(i))`, calling **`std::pow()`** on every logarithmic or skewed parameter (`mpc_plugin.h:207-210`).
 - `ExciteBBD::readLane()` (`src/ExciteBBD.cpp:654-679`) loops over all 348 lane params every block, loading each atomic **twice** (`get()` + `getNormalised()`), running ~60 `std::pow()` calls, rebuilding `LaneSet`, and calling `beginBlock()` (18 `exp()`/voice) **even when zero parameters changed and even on disabled Lane B (`voices == 0`)**.
@@ -166,7 +166,7 @@ Inspecting `../Sixteen04/sdk/framework/mpc_plugin.h` reveals hidden per-block ov
   - `src/mpc_entry.cpp` (only `MPC_PLUGIN_ENTRY(ExciteBBD)`)
 - **Portability / build hygiene**:
   - Replace non-standard POSIX `M_PI` (`bbd.h`, `fx.h`, `editor.h`) with a single `constexpr double kPi` / `kTwoPi` (currently 3 separate Pi definitions exist across `math.h`, `voice.h`, and `M_PI`).
-  - Decouple from `../Sixteen04` relative paths once under git (submodules or CMake `FetchContent`), and add a cross-compilation build target/check for `arm-linux-gnueabihf` + `aarch64-linux-gnu`.
+  - Resolved in December 2026. Dependencies are pinned in external/ and the local SDK builds both ARM targets.
 
 ---
 

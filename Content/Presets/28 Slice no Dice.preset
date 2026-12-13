@@ -1,0 +1,168 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+# GRAND PIANO SPLIT (v1.0.0): concert grand built as a two-lane SPLIT with a 2-octave (24 st) overlap
+# centred on MIDDLE C. The engine's Split Key is the BOTTOM of the overlap (the crossfade runs upward from
+# it: Lane A full -> Lane B full over split..split+overlap), so the split key sits ONE OCTAVE BELOW middle C
+# = MIDI 48; the 24-st overlap then runs MIDI 48..71 and balances exactly at middle C (60).
+#   Lane A = LOW register  (pure below MIDI 48, fading out through the overlap) -> low-string hammer + low fundamental
+#   Lane B = HIGH register (pure from MIDI 72 up, fading in through the overlap) -> high-string hammer + high fundamental
+# The four exciters:  A Exc1 = felt hammer thump (low)   B Exc1 = brighter hammer tick (high)
+#                     A Exc2 = low-string fundamental    B Exc2 = high-string fundamental
+# Across the MIDI 48..71 overlap both lanes sound at equal power, so every note there gets hammer + hammer +
+# both fundamentals at once - the equal-power crossfade keeps the level flat and the balance point is middle C.
+# BODY RESONANCE is not a fourth exciter: it comes from the shared chorus (string shimmer) + a short delay
+# (thickness) + the Hall reverb (the instrument's space), fed by modest per-lane sends.
+# Voiced against depression_experiments_1.mp3 (3.5-6 s): soft felt attack, bass-weighted, long pedaled ring.
+name = Slice no Dice
+# ---- globals: the split (key 48 = one octave below middle C; 24-st overlap straddles middle C) ------
+mode = 1
+split = 48
+splitfade = 24
+# ---- lane A: LOW register ------------------------------------------------------------------------
+# Exc 1 = low-string hammer: noise-heavy felt thump, dark, velocity-expressive
+exshape = 1
+exnoise = 70
+nrate = 7000
+exlvl = 84
+eatt = 1.6
+edec = 58
+esus = 0
+erel = 24
+evel = 82
+f1model = 2
+f1cut = 1500
+f1res = 16
+f1env = 8
+f1dec = 95
+f1key = 55
+f1vel = 70
+f1acc = 20
+# Exc 2 = low-string fundamental: pure sine on the note, long bloom (bass strings ring)
+x2on = 1
+x2shape = 0
+x2tune = 0
+x2noise = 6
+x2nrate = 2500
+x2lvl = 68
+x2att = 2.6
+x2dec = 420
+x2sus = 0
+x2rel = 300
+x2vel = 58
+f2cut = 1000
+f2res = 12
+f2key = 25
+f2vel = 30
+f2model = 0
+# resonator = the low string: clean Hi-Fi 4096-stage BBD, long pedaled ring, damper decay on release
+incut = 13000
+fb = 94.5
+fbtrack = 78
+stages = 6
+bbdchip = 3
+hiss = 0
+rdamp = 40
+fbcut = 10000
+drive = 8
+mix = 78
+level = -4.5
+analog = 18
+spread = 55
+voices = 12
+# tube: gentle 12AU7 glue, bass-weighted (the reference is bass-heavy)
+pretube = 1
+predrv = 13
+tbass = 2.5
+tmid = 0.5
+ttreb = 1.5
+# sends into the shared body FX
+sendch = 26
+senddl = 20
+# ---- lane B: HIGH register -----------------------------------------------------------------------
+# Exc 1 = high-string hammer: brighter, shorter, more "tick"
+b_exshape = 2
+b_exnoise = 64
+b_nrate = 14000
+b_exlvl = 80
+b_eatt = 0.9
+b_edec = 38
+b_esus = 0
+b_erel = 18
+b_evel = 85
+b_f1model = 2
+b_f1cut = 4800
+b_f1res = 14
+b_f1env = 14
+b_f1dec = 80
+b_f1key = 60
+b_f1vel = 75
+b_f1acc = 28
+# Exc 2 = high-string fundamental: triangle (f0 + a few harmonics), shorter decay (treble rings less)
+b_x2on = 1
+b_x2shape = 1
+b_x2tune = 0
+b_x2noise = 14
+b_x2nrate = 4000
+b_x2lvl = 58
+b_x2att = 2.0
+b_x2dec = 260
+b_x2sus = 0
+b_x2rel = 200
+b_x2vel = 50
+b_f2cut = 2200
+b_f2res = 14
+b_f2key = 40
+b_f2vel = 30
+b_f2model = 0
+# resonator = the high string: Hi-Fi 2048-stage BBD, a touch shorter ring than the bass
+b_incut = 15000
+b_fb = 93.5
+b_fbtrack = 72
+b_stages = 5
+b_bbdchip = 3
+b_hiss = 0
+b_rdamp = 38
+b_fbcut = 9000
+b_drive = 6
+b_mix = 80
+b_level = -5.5
+b_analog = 20
+b_spread = 55
+b_voices = 12
+# tube: cleaner, treble sparkle
+b_pretube = 1
+b_predrv = 10
+b_tbass = 0.5
+b_tmid = 1.0
+b_ttreb = 2.5
+b_sendch = 26
+b_senddl = 20
+# ---- globals: BODY RESONANCE = chorus shimmer + short delay thickness + Hall ----------------------
+# chorus: very slow, shallow - the beat/shimmer of multiple strings, low-cut so the bass stays clean
+chon = 1
+chrate = 0.6
+chdepth = 18
+chtime = 11
+chfb = 10
+chret = 22
+chlow = 320
+chhigh = 16000
+# delay: short, low feedback - thickness/space, not an echo
+dlon = 1
+dlsync = 0
+dltime = 120
+dlfb = 15
+dltone = 5000
+dlmod = 6
+dlret = 18
+dllow = 120
+dlhigh = 11000
+# reverb: concert hall - the instrument's body/space
+rvon = 1
+rveng = 2
+rvsize = 4
+rvdecay = 52
+rvtone = 52
+rvpre = 20
+rvamt = 22
+master = -14.7
+master_hq = -14.2

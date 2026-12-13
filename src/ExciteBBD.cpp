@@ -15,6 +15,7 @@
 #include "mpc_plugin.h"
 #include "voice.h"
 #include "fx.h"
+#include "tube.h"
 #include "cauldron.h"
 #include "master_reverb.h"
 #ifndef EXCITEBBD_DESKTOP
@@ -83,6 +84,10 @@ public:
         kSendCa,                                                        // (v0.9) send to the CAULDRON (shared granular FX)
         kGrMix, kGrPos, kGrScan, kGrSize, kGrDens, kGrSpread, kGrPitch, kGrFreeze,   // (v0.9) EXCITER 1 GRAIN (voice.h GrainSet)
         kGr2Mix, kGr2Pos, kGr2Scan, kGr2Size, kGr2Dens, kGr2Spread, kGr2Pitch, kGr2Freeze,   // (v0.9) EXCITER 2 GRAIN
+        kBbdChip, kBbdComp, kBbdBleed,                                 // (v1.0) BBD chip model, NE570 compander, clock bleed
+        kEx1On, kLaneMute,                                             // (v1.0) quick-mute: Exciter 1 valve & per-lane output mute
+        kPreTube, kPreDrive, kTubeBass, kTubeMid, kTubeTreble,         // (v1.0) per-lane cascaded tube preamp + Baxandall 3-band EQ
+        kAmpTube, kAmpDrive, kTubePres, kTubeSag,                      // (v1.0) per-lane power amp / Edison filament + Presence / Sag
         kLaneParams
     };
     // filter x (0 exciter 1, 1 exciter 2, 2 output): its parameter i (excite::FltParam), and its MODEL
@@ -115,9 +120,11 @@ public:
         kCaHMode, kCaV1, kCaV2, kCaV3, kCaHarm, kCaMotion, kCaColour,  // (v0.9) CAULDRON BBD harmony voices + BBD colour
         kCaToCh, kCaToDl,                                              // (v0.9) the cauldron's own sends to the chorus / delay
         kXyX, kXyY,                                                    // (v0.9) XY MORPH: X = lane A <-> B, Y = exciter 1 <-> 2
+        kChChip, kChStages, kChComp, kChBleed,                         // (v1.0) BBD Chorus chip bench
+        kDlChip, kDlStages, kDlComp, kDlBleed,                         // (v1.0) BBD Delay chip bench
         kNumParams
     };
-    static constexpr int kLanes = 2, kVoicesPerLane = 8;
+    static constexpr int kLanes = 2, kVoicesPerLane = 16;
     static int laneIndex(int lane, int k) { return lane * kLaneParams + k; }
 
     static mpc::PluginInfo makeInfo()
@@ -208,6 +215,16 @@ public:
         // (v0.9) XY MORPH: X = lane A <-> B (before sends), Y = exciter 1 <-> 2 (both lanes); 50/50 = exact unity
         addParam(mpc::floatParam("xyx",      "XY X", 0.0f, 100.0f, 50.0f, "%", 0));
         addParam(mpc::floatParam("xyy",      "XY Y", 0.0f, 100.0f, 50.0f, "%", 0));
+        // (v1.0) BBD CHORUS & DELAY chip bench (same 4 controls as resonator CHIP tab; defaults bit-identical to v0.9)
+        const std::vector<std::string> chips(bbd::kChipNames, bbd::kChipNames + bbd::kNumChips);
+        addParam(mpc::choiceParam("chchip",   "Chorus Chip",      chips, 0));
+        addParam(mpc::choiceParam("chstages", "Chorus Stages",    { "64", "128", "256", "512", "1024" }, 2));
+        addParam(mpc::floatParam ("chcomp",   "Chorus Compander", 0.0f, 100.0f, 0.0f, "%", 0));
+        addParam(mpc::floatParam ("chbleed",  "Chorus Bleed",     0.0f, 100.0f, 0.0f, "%", 0));
+        addParam(mpc::choiceParam("dlchip",   "Delay Chip",       chips, 0));
+        addParam(mpc::choiceParam("dlstages", "Delay Stages",     { "512", "1024", "2048", "4096", "8192" }, 3));
+        addParam(mpc::floatParam ("dlcomp",   "Delay Compander",  0.0f, 100.0f, 0.0f, "%", 0));
+        addParam(mpc::floatParam ("dlbleed",  "Delay Bleed",      0.0f, 100.0f, 0.0f, "%", 0));
         addPrograms();
     }
 
@@ -216,7 +233,11 @@ public:
     {
         sr_ = sr;
         for (int l = 0; l < kLanes; ++l)
-            for (int v = 0; v < kVoicesPerLane; ++v) lanes_[l].v[v].prepare(sr, l * kVoicesPerLane + v, v);
+        {
+            for (int v = 0; v < kVoicesPerLane; ++v)
+                lanes_[l].v[v].prepare(sr, v < 8 ? (l * 8 + v) : (16 + l * 8 + (v - 8)), v);
+            tube_[l].prepare(sr);
+        }
         chorus_.prepare(sr); delay_.prepare(sr); cauldron_.prepare(sr); reverb_.prepare(sr);
         for (auto& a : fxLo_) for (auto& f : a) f.setSampleRate(sr);
         for (auto& a : fxHi_) for (auto& f : a) f.setSampleRate(sr);
@@ -231,6 +252,7 @@ public:
     void reset() override
     {
         for (auto& ln : lanes_) { for (auto& v : ln.v) v.reset(); ln.nHeld = 0; ln.sustain = false; for (bool& s : ln.sustained) s = false; }
+        for (int l = 0; l < kLanes; ++l) tube_[l].reset();
         bend_ = 0.0f; age_ = 0;
         chorus_.reset(); delay_.reset(); cauldron_.reset(); caTail_ = 0; reverb_.reset(); rvTail_ = 0;
         xyInit_ = false; xySm_[0] = xySm_[1] = 1.0f;
@@ -278,7 +300,18 @@ public:
             out = b; return true;
         }
         if (index >= 2 * kLaneParams) return false;
-        if (index % kLaneParams == kExcExt)
+        const int lk = index % kLaneParams;
+        if (lk == kTubeBass || lk == kTubeMid || lk == kTubeTreble)
+        {
+            if (std::fabs(v) < 0.05f) out = "0.0 dB"; else { std::snprintf(b, sizeof b, "%+.1f dB", v); out = b; }
+            return true;
+        }
+        if (lk == kPreDrive || lk == kAmpDrive)
+        {
+            if (v < 0.5f) out = "Off"; else { std::snprintf(b, sizeof b, "%.0f %%", v); out = b; }
+            return true;
+        }
+        if (lk == kExcExt)
         {   // 0..50 %: the input added; 50..100 %: the oscillator fading out (100 % = the input only)
             if (v <= 0.0f) out = "Off";
             else if (v <= 50.0f) { std::snprintf(b, sizeof b, "%.0f %%", v); out = b; }
@@ -410,8 +443,10 @@ public:
         // shared FX settings (per block)
         const double bpm = ctx.transport.tempoValid && ctx.transport.bpm > 1.0 ? ctx.transport.bpm : 120.0;
         chorus_.set(get(kChRate), get(kChDepth) * 0.01f, get(kChTime), get(kChFb) * 0.01f);
+        chorus_.setChip(getInt(kChChip), 64 << mpc::clamp(getInt(kChStages), 0, 4), get(kChComp) * 0.01f, get(kChBleed) * 0.01f);
         const double dlMs = getInt(kDlSync) == 1 ? excite::kDivQuarters[mpc::clamp(getInt(kDlDiv), 0, excite::kNumDivs - 1)] * 60000.0 / bpm : (double)get(kDlTime);
         delay_.set(dlMs, get(kDlFb) * 0.01f, get(kDlTone), get(kDlMod) * 0.01f, getInt(kDlPing) != 0);
+        delay_.setChip(getInt(kDlChip), 512 << mpc::clamp(getInt(kDlStages), 0, 4), get(kDlComp) * 0.01f, get(kDlBleed) * 0.01f);
         delay_.setDuck(get(kDlDuck) * 0.01f, get(kDlDuckRel));
         delay_.setMode(getInt(kDlMode), getInt(kDlTaps), get(kDlSpread) * 0.01f, get(kDlRamp), get(kDlSlap));
         delay_.setSwell(swellMs(get(kDlSwell)));
@@ -445,8 +480,19 @@ public:
         const float caRet = get(kCaRet) * 0.01f;
         const bool rvOn = getInt(kRvOn) != 0;
         const float rvAmt = get(kRvAmt) * 0.01f;
+        for (int l = 0; l < kLanes; ++l)
+        {
+            tube_[l].set(
+                getInt(laneIndex(l, kPreTube)),   get(laneIndex(l, kPreDrive)) * 0.01f,
+                get(laneIndex(l, kTubeBass)),     get(laneIndex(l, kTubeMid)), get(laneIndex(l, kTubeTreble)),
+                getInt(laneIndex(l, kAmpTube)),   get(laneIndex(l, kAmpDrive)) * 0.01f,
+                get(laneIndex(l, kTubePres)) * 0.01f, get(laneIndex(l, kTubeSag)) * 0.01f);
+        }
         const float xyX = mpc::clamp(get(kXyX) * 0.01f, 0.0f, 1.0f);
-        const float xyG[kLanes] = { excite::xyWeight(xyX, 0), excite::xyWeight(xyX, 1) };
+        const float xyG[kLanes] = {
+            getInt(laneIndex(0, kLaneMute)) != 0 ? 0.0f : excite::xyWeight(xyX, 0),
+            getInt(laneIndex(1, kLaneMute)) != 0 ? 0.0f : excite::xyWeight(xyX, 1)
+        };
         if (!xyInit_) { xySm_[0] = xyG[0]; xySm_[1] = xyG[1]; xyInit_ = true; }
         reverb_.set(getInt(kRvEngine), getInt(kRvSize), get(kRvDecay) * 0.01f, get(kRvTone) * 0.01f, get(kRvPre));
         cauldron_.set(get(kCaFlame) * 0.01f, get(kCaDepth), get(kCaPitch) * 0.01f, get(kCaSpread) * 0.01f, getInt(kCaLid) != 0,
@@ -495,6 +541,8 @@ public:
                 renderVoices(pos, end - pos);
                 pos = end;
             }
+            // Per-lane cascaded Tube Preamp -> Baxandall 3-Band EQ -> Power Amp / Edison Filament (post-voice-sum, pre-FX sends)
+            for (int l = 0; l < kLanes; ++l) tube_[l].process(laneL_[l], laneR_[l], n);
             // lanes -> CAULDRON insert (v0.9: per lane CAULDRON MIX, 0 = dry .. 100 % = only the cauldron) -> dry sum +
             // sends; cauldron (its output also sends to the chorus / delay); chorus (its return feeds the delay by
             // CHORUS>DELAY); delay. CHORUS>CAULDRON / DELAY>CAULDRON come back one chunk late (a loop: the cauldron's
@@ -626,6 +674,8 @@ public:
         if (which == 6) return gui_.out.load(std::memory_order_relaxed);
         if (which == 7) return lane >= 0 && lane < kLanes ? gui_.laneOut[lane].load(std::memory_order_relaxed) : 0.0f;
         if (which == 8) return gui_.ca.load(std::memory_order_relaxed);
+        if (which == 9)  return lane >= 0 && lane < kLanes ? gui_.preTube[lane].load(std::memory_order_relaxed) : 0.0f;
+        if (which == 10) return lane >= 0 && lane < kLanes ? gui_.ampTube[lane].load(std::memory_order_relaxed) : 0.0f;
         return lane >= 0 && lane < kLanes && which >= 0 && which < 3 ? gui_.meter[lane][which].load(std::memory_order_relaxed) : 0.0f;
     }
     float liveAftertouch() const { return gui_.at.load(std::memory_order_relaxed); }
@@ -672,11 +722,11 @@ private:
         P_(logParam  ("nrate",   "Noise Rate", 100.0f, 48000.0f, 48000.0f, "Hz", 0));
         P_(floatParam("exext",   "Ext In", 0.0f, 100.0f, 0.0f, "%", 0));
         P_(floatParam("exlvl",   "Level", 0.0f, 100.0f, 70.0f, "%", 0));
-        P_(floatParam("edly",    "Delay", 0.0f, 2000.0f, 0.0f, "ms", 0, 0.35f));
-        P_(logParam  ("eatt",    "Attack", 0.03f, 5000.0f, 0.16f, "ms", 2));
-        P_(logParam  ("edec",    "Decay", 1.0f, 8000.0f, 40.0f, "ms", 0));
+        P_(floatParam("edly",    "Delay", 0.0f, 2000.0f, 0.0f, "ms", 0, 0.45f));
+        P_(floatParam("eatt",    "Attack", 0.03f, 5000.0f, 0.16f, "ms", 2, 0.28f));
+        P_(floatParam("edec",    "Decay", 1.0f, 8000.0f, 40.0f, "ms", 0, 0.333f));
         P_(floatParam("esus",    "Sustain", 0.0f, 100.0f, 0.0f, "%", 0));
-        P_(logParam  ("erel",    "Release", 1.0f, 8000.0f, 60.0f, "ms", 0));
+        P_(floatParam("erel",    "Release", 1.0f, 8000.0f, 60.0f, "ms", 0, 0.333f));
         P_(floatParam("evel",    "Velocity", 0.0f, 100.0f, 70.0f, "%", 0));
         // exciter 2
         P_(boolParam ("x2on",    "Exciter 2", false));
@@ -687,11 +737,11 @@ private:
         P_(floatParam("x2noise", "Noise Mix 2", 0.0f, 100.0f, 0.0f, "%", 0));
         P_(logParam  ("x2nrate", "Noise Rate 2", 100.0f, 48000.0f, 48000.0f, "Hz", 0));
         P_(floatParam("x2lvl",   "Level 2", 0.0f, 100.0f, 70.0f, "%", 0));
-        P_(floatParam("x2dly",   "Delay 2", 0.0f, 2000.0f, 0.0f, "ms", 0, 0.35f));
-        P_(logParam  ("x2att",   "Attack 2", 0.03f, 5000.0f, 0.16f, "ms", 2));
-        P_(logParam  ("x2dec",   "Decay 2", 1.0f, 8000.0f, 40.0f, "ms", 0));
+        P_(floatParam("x2dly",   "Delay 2", 0.0f, 2000.0f, 0.0f, "ms", 0, 0.45f));
+        P_(floatParam("x2att",   "Attack 2", 0.03f, 5000.0f, 0.16f, "ms", 2, 0.28f));
+        P_(floatParam("x2dec",   "Decay 2", 1.0f, 8000.0f, 40.0f, "ms", 0, 0.333f));
         P_(floatParam("x2sus",   "Sustain 2", 0.0f, 100.0f, 0.0f, "%", 0));
-        P_(logParam  ("x2rel",   "Release 2", 1.0f, 8000.0f, 60.0f, "ms", 0));
+        P_(floatParam("x2rel",   "Release 2", 1.0f, 8000.0f, 60.0f, "ms", 0, 0.333f));
         P_(floatParam("x2vel",   "Velocity 2", 0.0f, 100.0f, 70.0f, "%", 0));
         // input filter
         P_(logParam  ("incut",   "Input Cut", 40.0f, 18000.0f, 6000.0f, "Hz", 0));
@@ -701,7 +751,7 @@ private:
         P_(floatParam("fb",      "Feedback", 0.0f, 105.0f, 76.4f, "%", 1));     // knob -> excite::feedbackGain()
         P_(floatParam("fbtrack", "Fb Track", 0.0f, 100.0f, 100.0f, "%", 0));
         P_(choiceParam("pol",    "Polarity", { "+", "-" }, 0));
-        P_(choiceParam("stages", "BBD Stages", { "256", "512", "1024", "2048" }, 2));
+        P_(choiceParam("stages", "BBD Stages", { "64", "128", "256", "512", "1024", "2048", "4096" }, 4));
         P_(floatParam("hiss",    "BBD Hiss", 0.0f, 100.0f, 10.0f, "%", 0));
         P_(floatParam("rdamp",   "Rel Damp", 0.0f, 100.0f, 30.0f, "%", 0));
         // feedback path
@@ -754,11 +804,11 @@ private:
             P_(floatParam((i + "mode").c_str(), ("Flt Mode " + n).c_str(), 0.0f, 100.0f, 0.0f, "", 0));   // LP 0 .. BP 50 .. HP 100
             P_(floatParam((i + "drv").c_str(), ("Flt Drive " + n).c_str(), 0.0f, 100.0f, 0.0f, "%", 0));
             P_(floatParam((i + "acc").c_str(), ("Accent " + n).c_str(), 0.0f, 100.0f, 0.0f, "%", 0));
-            P_(floatParam((i + "dly").c_str(), ("F Delay " + n).c_str(), 0.0f, 2000.0f, 0.0f, "ms", 0, 0.35f));
-            P_(logParam  ((i + "att").c_str(), ("F Attack " + n).c_str(), 0.03f, 5000.0f, 0.32f, "ms", 2));
-            P_(logParam  ((i + "dec").c_str(), ("F Decay " + n).c_str(), 1.0f, 8000.0f, 300.0f, "ms", 0));
+            P_(floatParam((i + "dly").c_str(), ("F Delay " + n).c_str(), 0.0f, 2000.0f, 0.0f, "ms", 0, 0.45f));
+            P_(floatParam((i + "att").c_str(), ("F Attack " + n).c_str(), 0.03f, 5000.0f, 0.32f, "ms", 2, 0.28f));
+            P_(floatParam((i + "dec").c_str(), ("F Decay " + n).c_str(), 1.0f, 8000.0f, 300.0f, "ms", 0, 0.333f));
             P_(floatParam((i + "sus").c_str(), ("F Sustain " + n).c_str(), 0.0f, 100.0f, 0.0f, "%", 0));
-            P_(logParam  ((i + "rel").c_str(), ("F Release " + n).c_str(), 1.0f, 8000.0f, 300.0f, "ms", 0));
+            P_(floatParam((i + "rel").c_str(), ("F Release " + n).c_str(), 1.0f, 8000.0f, 300.0f, "ms", 0, 0.333f));
         };
         filterParams("f1", "1");
         filterParams("f2", "2");
@@ -785,11 +835,11 @@ private:
         P_(floatParam("x2fold",  "Fold 2", 0.0f, 100.0f, 0.0f, "%", 0));
         // OUTPUT AMP envelope: off by default (every existing sound unchanged); on, a VCA on the finished voice
         P_(choiceParam("ampon",  "Amp Env", { "Off", "On" }, 0));
-        P_(floatParam("adly",    "Amp Delay", 0.0f, 2000.0f, 0.0f, "ms", 0, 0.35f));
-        P_(logParam  ("aatt",    "Amp Attack", 0.03f, 5000.0f, 0.16f, "ms", 2));
-        P_(logParam  ("adec",    "Amp Decay", 1.0f, 8000.0f, 600.0f, "ms", 0));
+        P_(floatParam("adly",    "Amp Delay", 0.0f, 2000.0f, 0.0f, "ms", 0, 0.45f));
+        P_(floatParam("aatt",    "Amp Attack", 0.03f, 5000.0f, 0.16f, "ms", 2, 0.28f));
+        P_(floatParam("adec",    "Amp Decay", 1.0f, 8000.0f, 600.0f, "ms", 0, 0.333f));
         P_(floatParam("asus",    "Amp Sustain", 0.0f, 100.0f, 100.0f, "%", 0));
-        P_(logParam  ("arel",    "Amp Release", 1.0f, 8000.0f, 300.0f, "ms", 0));
+        P_(floatParam("arel",    "Amp Release", 1.0f, 8000.0f, 300.0f, "ms", 0, 0.333f));
         P_(floatParam("avel",    "Amp Velocity", 0.0f, 100.0f, 0.0f, "%", 0));
         P_(floatParam("aamt",    "Amp Amount", 0.0f, 100.0f, 0.0f, "%", 0));   // (v0.9) the AMP ENV on switch is now this
         P_(floatParam("sendca",  "Cauldron Mix", 0.0f, 100.0f, 0.0f, "%", 0));   // (v0.9: an insert now, 100 % = only the cauldron)
@@ -811,9 +861,29 @@ private:
         P_(floatParam("gr2spread","Grain 2 Spread", 0.0f, 100.0f, 20.0f, "%", 0));
         P_(floatParam("gr2pitch", "Grain 2 Pitch", 0.0f, 12.0f, 0.0f, "st", 1));
         P_(choiceParam("gr2frz",  "Grain 2 Freeze", { "Off", "On" }, 1));
+        // (v1.0) BBD RESONATOR chip bench: chip model, NE570 compander, clock bleed
+        const std::vector<std::string> chips(bbd::kChipNames, bbd::kChipNames + bbd::kNumChips);
+        P_(choiceParam("bbdchip", "BBD Chip",    chips, 0));
+        P_(floatParam ("bbdcomp", "Compander",   0.0f, 100.0f, 0.0f, "%", 0));
+        P_(floatParam ("bbdbl",   "Clock Bleed", 0.0f, 100.0f, 0.0f, "%", 0));
+        // (v1.0) quick-mute controls (append-only; defaults keep all existing presets bit-identical)
+        P_(boolParam  ("ex1on",   "Exciter 1",   true));
+        P_(boolParam  ("lmute",   "Lane Mute",   false));
+        // (v1.0) per-lane cascaded tube preamp -> Baxandall 3-band EQ -> power amp / Edison bulb filament
+        const std::vector<std::string> preTubes(excite::kPreTubeNames, excite::kPreTubeNames + excite::kNumPreTubes);
+        const std::vector<std::string> ampTubes(excite::kAmpTubeNames, excite::kAmpTubeNames + excite::kNumAmpTubes);
+        P_(choiceParam("pretube", "Pre Tube",    preTubes, 0));
+        P_(floatParam ("predrv",  "Pre Drive",   0.0f, 100.0f, 0.0f, "%", 0));
+        P_(floatParam ("tbass",   "Bass",       -12.0f, 12.0f, 0.0f, "dB", 1));
+        P_(floatParam ("tmid",    "Mid",        -12.0f, 12.0f, 0.0f, "dB", 1));
+        P_(floatParam ("ttreb",   "Treble",     -12.0f, 12.0f, 0.0f, "dB", 1));
+        P_(choiceParam("amptube", "Amp Tube",    ampTubes, 0));
+        P_(floatParam ("ampdrv",  "Amp Drive",   0.0f, 100.0f, 0.0f, "%", 0));
+        P_(floatParam ("tpres",   "Presence",    0.0f, 100.0f, 0.0f, "%", 0));
+        P_(floatParam ("tsag",    "Sag",         0.0f, 100.0f, 35.0f, "%", 0));
     }
 
-    static int stagesOf(int choice) { return 256 << mpc::clamp(choice, 0, 3); }
+    static int stagesOf(int choice) { return 64 << mpc::clamp(choice, 0, 6); }
 
     // the panel from plain parameter values (lane-local index): per block for the lane, and per control step for a
     // card whose routings modulate its own copy
@@ -852,13 +922,14 @@ private:
             f.dly = g(fp(x, kFDly)); f.att = g(fp(x, kFAtt)); f.dec = g(fp(x, kFDec)); f.sus = g(fp(x, kFSus)) * 0.01f; f.rel = g(fp(x, kFRel));
             f.model = gi(fm(x));
         }
-        s.ex[0].on = true;
+        s.ex[0].on = gi(kEx1On) != 0;
         s.ex[1].on = gi(kEx2On) != 0;
-        s.blend = s.ex[1].on ? g(kBlend) * 0.01f : 0.0f;       // exciter 2 off: exciter 1 at full level
+        s.blend = (s.ex[0].on && s.ex[1].on) ? g(kBlend) * 0.01f : (s.ex[1].on ? 1.0f : 0.0f);       // single active exciter gets full weight
         s.ext = g(kExcExt) * 0.01f;
         s.inCut = g(kInCut); s.resTune = g(kResTune) + g(kResFine) * 0.01f;
         s.fb = excite::feedbackGain(g(kFeedback)); s.fbTrack = g(kFbTrack) * 0.01f; s.pol = gi(kPolarity);
-        s.stages = stagesOf(gi(kStages)); s.hiss = g(kHiss) * 0.01f; s.relDamp = g(kRelDamp) * 0.01f;
+        s.stages = stagesOf(gi(kStages)); s.bbdChip = gi(kBbdChip); s.bbdComp = g(kBbdComp) * 0.01f; s.bbdBleed = g(kBbdBleed) * 0.01f;
+        s.hiss = g(kHiss) * 0.01f; s.relDamp = g(kRelDamp) * 0.01f;
         s.fbCut = g(kFbCut); s.drive = g(kDrive) * 0.01f;
         s.mix = g(kMix) * 0.01f; s.pan = g(kPan) * 0.01f; s.level = mpc::dsp::dbToGain(g(kLevel));
         s.lfoShape = gi(kLfoShape); s.lfoRate = g(kLfoRate); s.lfoPitch = g(kLfoPitch); s.lfoFbCut = g(kLfoFbCut) * 0.01f;
@@ -944,7 +1015,7 @@ private:
         switch (mode_)
         {
             case 1: return l == 0 ? note < split_ + splitFade_ : note >= split_;   // the overlap: both (keyGain fades)
-            case 2: return ch == 0 ? l == 0 : (ch == 1 ? l == 1 : true);
+            case 2: return ch == 0 ? l == 0 : (ch == 1 ? l == 1 : false);          // strict Channel: Ch 1 = Lane A, Ch 2 = Lane B
             default: return true;
         }
     }
@@ -957,9 +1028,9 @@ private:
         }
         else if (e.isNoteOff())
         {
-            // whichever lane plays it; in CHANNEL mode only the lanes that channel plays (ch 1 -> A, ch 2 -> B, others both)
+            // whichever lane plays it; in CHANNEL mode strictly Ch 1 -> A, Ch 2 -> B
             for (int l = 0; l < kLanes; ++l)
-                if (mode_ != 2 || e.channel() > 1 || e.channel() == l) noteOff(lanes_[l], e.note());
+                if (mode_ != 2 || e.channel() == l) noteOff(lanes_[l], e.note());
         }
         else if (e.isPitchBend()) bend_ = (float)e.pitchBend() / 8192.0f;
         else if (e.isController() && e.controller() == 1) wheel_ = (float)e.controllerValue() / 127.0f;
@@ -1199,7 +1270,7 @@ private:
     struct Live
     {
         std::atomic<float> wheel{ 0.0f }, at{ 0.0f }, atRamped{ 0.0f }, in{ 0.0f }, ch{ 0.0f }, dl{ 0.0f }, ca{ 0.0f }, out{ 0.0f };
-        std::atomic<float> meter[kLanes][3] = {}, laneOut[kLanes] = {};
+        std::atomic<float> meter[kLanes][3] = {}, laneOut[kLanes] = {}, preTube[kLanes] = {}, ampTube[kLanes] = {};
         std::atomic<int> voices{ 0 };
     } gui_;
     void publishLive()
@@ -1218,9 +1289,12 @@ private:
         for (int l = 0; l < kLanes; ++l)
         {
             gui_.laneOut[l].store(laneOutMeter_[l], r);
+            gui_.preTube[l].store(tube_[l].preMeter(), r);
+            gui_.ampTube[l].store(tube_[l].ampMeter(), r);
             for (int j = 0; j < 3; ++j) gui_.meter[l][j].store(meter_[l][j], r);
         }
     }
+    excite::LaneTube tube_[kLanes];
     int chunkPos_ = 0;
     excite::BbdDelay delay_;
     int chTail_ = 0, dlTail_ = 0, caTail_ = 0;
@@ -1257,6 +1331,12 @@ inline void ExciteBBD::addPrograms()
         for (const auto& kv : e.values)
             for (int i = 0; i < kNumParams; ++i)
                 if (param(i).id == kv.first) { v[(size_t)i] = std::clamp(kv.second, param(i).min, param(i).max); break; }
+        // Some factory patches use different filters on the desktop. An optional
+        // trim overrides only the initial Master value, never recalled host state.
+        if constexpr (kHasModels)
+            for (const auto& kv : e.values)
+                if (kv.first == "master_hq")
+                    v[kMaster] = std::clamp(kv.second, param(kMaster).min, param(kMaster).max);
         addProgram(e.name.c_str(), std::move(v));
     }
     if (numProgramsLoaded() == 0) addProgram("Init", def);

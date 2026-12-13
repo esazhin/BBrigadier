@@ -11,3 +11,4 @@ drive = 50
 voices = 1
 glide = 250
 legato = 1
+master = -7.2

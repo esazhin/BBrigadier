@@ -101,11 +101,14 @@ struct Frame
 {
     int lanes = 2, laneParams = 0;
     int voicesId = -1;                    // lane-local VOICES (lane tabs show it; 0 dims the lane)
+    int laneMuteId = -1;                  // lane-local MUTE (click active lane tab or right-click any lane tab)
     std::vector<int> headerIds;           // absolute ids of the header boxes (mode, split, master, skin, quality)
     int splitId = -1, modeId = -1;        // SPLIT is dimmed unless MODE = Split (1)
     int splitFadeId = -1;                 // (its OVERLAP too)
     int qualityId = -1, skinId = -1;      // QUALITY (mains knife switch) and SKIN (Steampunk / Classic)
     int feedbackId = -1, stagesId = -1, heatId = -1, colorId = -1, extInId = -1;   // lane-local hero widget ids
+    int preDriveId = -1, ampDriveId = -1;                                          // lane-local live VU drive gauges (PRE / AMP)
+    int chStagesId = -1, dlStagesId = -1;                                          // global FX BBD stage counters
     int caFlameId = -1, caDepthId = -1, caLidId = -1, caOnId = -1;                 // global CAULDRON hero widget ids
     // a global control that only acts in some values of a selector (the delay MODE's own settings): dimmed otherwise.
     // {control id, selector id, bit mask of the selector values it acts in}
@@ -118,9 +121,10 @@ struct Frame
     std::vector<Swap> swaps;
     std::vector<std::pair<int, int>> srcModes; // source -> its mode switch (lane-local), shown under the map button
     std::vector<std::pair<int, int>> faderMeters; // fader (lane-local id) -> a level meter beside its track
-    // < DICE > randomizer config: exclusions + lane-local mod slot range
+    // < DICE > randomizer config: exclusions + lane params reset to default + lane-local mod slot range
     std::vector<int> diceExcludeGlobal;
     std::vector<int> diceExcludeLane;
+    std::vector<int> diceDefaultLane;
     int modFirst = -1, modEnd = -1;
 };
 
@@ -154,7 +158,23 @@ public:
             else diceRoll();
             return;
         }
-        for (int t = 0; t < tabs(); ++t) if (in(tabR_[t], x, y)) { tab_ = t; if (t < f_.lanes) lane_ = t; return; }
+        for (int t = 0; t < tabs(); ++t)
+            if (in(tabR_[t], x, y))
+            {
+                if (t < f_.lanes && f_.laneMuteId >= 0)
+                {
+                    const int nv = f_.voicesId >= 0 ? (int)std::lround(h_.getNorm(t * f_.laneParams + f_.voicesId) * (h_.steps(t * f_.laneParams + f_.voicesId) - 1)) : 1;
+                    const bool m = laneMuted(t);
+                    // Right-click any lane tab, OR left-click the already-active lane tab (when it has voices or is muted) -> toggle Mute!
+                    if (button == 3 || (t == tab_ && (nv > 0 || m)))
+                    {
+                        const int mid = t * f_.laneParams + f_.laneMuteId;
+                        h_.gesture(mid, true); h_.setNorm(mid, m ? 0.0f : 1.0f); h_.gesture(mid, false);
+                        return;
+                    }
+                }
+                tab_ = t; if (t < f_.lanes) lane_ = t; return;
+            }
         for (const GTab& t : gtabR_)
             if (t.uiPage == page() && x >= t.r.x && x < t.r.x + t.r.w && y >= t.r.y && y < t.r.y + t.r.h) { gpage_[(size_t)t.group] = t.page; return; }
         const int c = hit(x, y);
@@ -281,7 +301,13 @@ public:
         h_.gesture(id, true); h_.setNorm(id, std::clamp(h_.getNorm(id) + dir * d, 0.0f, 1.0f)); h_.gesture(id, false);
     }
     void escape() { listOpen_ = false; mapSrc_ = 0; }
-    void hover(double x, double y) { hover_ = hit(x, y); }
+    bool hover(double x, double y)
+    {
+        const int h = hit(x, y);
+        if (h == hover_) return false;
+        hover_ = h;
+        return true;
+    }
     void setLane(int l) { tab_ = std::clamp(l, 0, tabs() - 1); if (tab_ < f_.lanes) lane_ = tab_; }
 
     // ---- animation physics (Steamworks mode: smooth flywheel momentum + zero-idle CPU!) ------------------------------
@@ -384,7 +410,12 @@ public:
         for (int i = 0; i < h_.numParams(); ++i) { const float v = h_.getNorm(i); uint32_t b; std::memcpy(&b, &v, 4); mix(b); }
         mix((uint64_t)h_.program()); mix((uint64_t)listOpen_); mix((uint64_t)(hover_ + 7)); mix((uint64_t)(drag_ + 3)); mix((uint64_t)lane_); mix((uint64_t)tab_ + 100); mix((uint64_t)mapSrc_ + 300); mix((uint64_t)(dicePos_ + 1) + 400); for (int g : gpage_) mix((uint64_t)g + 500);
         if (h_.srcLevel) for (int s : f_.gridSources) { const float v = h_.srcLevel(s); if (v == v) mix((uint64_t)(v * 64.0f) + 900u * (uint64_t)s); }
-        if (h_.meter && page() == 0) for (int j = 0; j < 4; ++j) mix((uint64_t)(meterPos(h_.meter(lane_, j)) * 80.0) + 2000u * (uint64_t)j);
+        if (h_.meter && page() == 0)
+        {
+            for (int j = 0; j < 4; ++j) mix((uint64_t)(meterPos(h_.meter(lane_, j)) * 80.0) + 2000u * (uint64_t)j);
+            mix((uint64_t)(std::clamp((double)h_.meter(lane_, 9),  0.0, 1.2) * 80.0) + 18000u);
+            mix((uint64_t)(std::clamp((double)h_.meter(lane_, 10), 0.0, 1.2) * 80.0) + 20000u);
+        }
         if (animated() && animActive_) mix(animTick_ + 900000u);
         return hsh;
     }
@@ -418,13 +449,21 @@ public:
         }
         return k;
     }
-    void ensureStaticChassis()
+    void ensureStaticChassis(int pixW, int pixH)
     {
+        pixW = std::max(1, pixW);
+        pixH = std::max(1, pixH);
         const uint64_t key = staticChassisKey();
-        if (bgCache_ && bgKey_ == key) return;
-        if (!bgCache_) bgCache_ = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, H);
+        if (bgCache_ && bgKey_ == key && bgW_ == pixW && bgH_ == pixH) return;
+        if (bgCache_ && (bgW_ != pixW || bgH_ != pixH)) { cairo_surface_destroy(bgCache_); bgCache_ = nullptr; }
+        if (!bgCache_)
+        {
+            bgCache_ = cairo_image_surface_create(CAIRO_FORMAT_RGB24, pixW, pixH);
+            bgW_ = pixW; bgH_ = pixH;
+        }
         bgKey_ = key;
         cairo_t* bcr = cairo_create(bgCache_);
+        if (pixW != W || pixH != H) cairo_scale(bcr, (double)pixW / (double)W, (double)pixH / (double)H);
         const bool spMode = steampunk();
         if (spMode) sp::drawBackground(bcr, W, H);
         else
@@ -443,13 +482,22 @@ public:
         else if (page() == 1) drawFxRouting(bcr);   // (Digital skin: the FX page's routes; a guide for the Steamworks pipes)
         cairo_destroy(bcr);
     }
-    void draw(cairo_t* cr)
+    void draw(cairo_t* cr, int pixW = W, int pixH = H, bool fastResize = false)
     {
         const bool spMode = steampunk();
-        // 1. Blit pre-rendered weathered-copper chassis & static pipes in <0.4 ms!
-        ensureStaticChassis();
+        // 1. Blit resolution-matched weathered-copper chassis & static pipes 1:1 via opaque memcpy (<0.5 ms!),
+        //    or during live window corner-dragging, bilinearly stretch existing bgCache_ (~3 ms) until resize settles.
+        const int pw = std::max(1, pixW), ph = std::max(1, pixH);
+        const bool reuseForResize = fastResize && bgCache_ && (bgW_ != pw || bgH_ != ph) && bgKey_ == staticChassisKey();
+        if (!reuseForResize) ensureStaticChassis(pw, ph);
+        cairo_save(cr);
+        cairo_identity_matrix(cr);
+        if (reuseForResize) cairo_scale(cr, (double)pw / (double)bgW_, (double)ph / (double)bgH_);
         cairo_set_source_surface(cr, bgCache_, 0.0, 0.0);
+        cairo_pattern_set_filter(cairo_get_source(cr), reuseForResize ? CAIRO_FILTER_BILINEAR : CAIRO_FILTER_FAST);
+        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
         cairo_paint(cr);
+        cairo_restore(cr);
 
         // 2. Dynamic header controls & module page tabs
         drawHeader(cr);
@@ -469,6 +517,11 @@ public:
         {
             cairo_set_source_rgb(cr, 0.93, 0.62, 0.25);
             text(cr, std::string("Lane ") + (char)('A' + lane_) + " is off: add voices (VOICES +) to play it", W / 2.0, kTop - 6, 13, true);
+        }
+        else if (page() == 0 && laneMuted(lane_))
+        {
+            cairo_set_source_rgb(cr, 0.95, 0.36, 0.30);
+            text(cr, std::string("Lane ") + (char)('A' + lane_) + " is muted \xe2\x80\x94 click LANE " + (char)('A' + lane_) + " again to unmute", W / 2.0, kTop - 6, 13, true);
         }
         if (listOpen_) drawList(cr);
     }
@@ -530,6 +583,7 @@ private:
     int modeOf(int src) const { for (auto& m : f_.srcModes) if (m.first == src) return m.second; return -1; }
     int idOf(const Ctl& k) const { return k.global ? k.id : lane_ * f_.laneParams + (k.id >= 0 && page() == 0 ? swapped(k.id) : k.id); }
     bool laneOff() const { return f_.voicesId >= 0 && h_.getNorm(lane_ * f_.laneParams + f_.voicesId) < 0.001f; }
+    bool laneMuted(int l) const { return f_.laneMuteId >= 0 && l >= 0 && l < f_.lanes && h_.getNorm(l * f_.laneParams + f_.laneMuteId) >= 0.5f; }
     bool dimmed(const Ctl& k) const
     {
         if (k.global && (k.id == f_.splitId || k.id == f_.splitFadeId) && f_.modeId >= 0) return std::lround(h_.getNorm(f_.modeId) * (h_.steps(f_.modeId) - 1)) != 1;
@@ -626,6 +680,8 @@ private:
                         const int st = id < 0 ? 0 : h_.steps(id);            // lane 0's view: same kinds in every lane
                         Kind kind = id == kSrcGrid ? Kind::SrcGrid : (id < 0 ? Kind::Source : (s.faders ? Kind::Fader : Kind::Knob));
                         if (id < 0) {}
+                        else if ((!s.page && id == f_.stagesId) || (s.page == 1 && (id == f_.chStagesId || id == f_.dlStagesId))) kind = Kind::Selector;
+                        else if (!s.page && id == f_.voicesId) kind = Kind::Stepper;
                         else if (st > 1 && st <= 5) kind = Kind::Selector;          // switches and short choice lists
                         else if (st > 5 && st <= 12) kind = Kind::Stepper;     // small counts: - n +
                         Rect cr = (kind == Kind::SrcGrid) ? Rect{ x0 + k * cw, by + 14.0, cw, h - 28.0 }
@@ -710,6 +766,15 @@ private:
         }
         return false;
     }
+    bool diceDefaulted(int id) const
+    {
+        if (f_.laneParams > 0 && id < f_.lanes * f_.laneParams)
+        {
+            const int k = id % f_.laneParams;
+            for (int d : f_.diceDefaultLane) if (k == d) return true;
+        }
+        return false;
+    }
     std::vector<float> capturePatch() const
     {
         const int n = h_.numParams();
@@ -743,6 +808,7 @@ private:
         for (int i = 0; i < n; ++i)
         {
             if (diceExcluded(i)) continue;
+            if (diceDefaulted(i)) { rolled[(size_t)i] = h_.defNorm(i); continue; }
             if (f_.laneParams > 0 && f_.modFirst >= 0 && f_.modEnd > f_.modFirst && i < f_.lanes * f_.laneParams)
             {
                 const int k = i % f_.laneParams;
@@ -815,8 +881,7 @@ private:
     }
     static void text(cairo_t* cr, const std::string& s, double cx, double y, double size, bool bold = false, int align = 0)
     {
-        cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, bold ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
-        cairo_set_font_size(cr, size);
+        ebui::applyUiFont(cr, bold, size);
         cairo_text_extents_t e; cairo_text_extents(cr, s.c_str(), &e);
         const double x = align == 0 ? cx - e.width / 2 - e.x_bearing : (align < 0 ? cx : cx - e.width - e.x_bearing);
         cairo_move_to(cr, x, y); cairo_show_text(cr, s.c_str());
@@ -861,22 +926,53 @@ private:
             }
             const int nv = f_.voicesId >= 0 ? (int)std::lround(h_.getNorm(l * f_.laneParams + f_.voicesId) * (h_.steps(l * f_.laneParams + f_.voicesId) - 1)) : 0;
             const bool on = l == tab_;
+            const bool muted = laneMuted(l);
             if (spMode)
             {
-                const Rgb tabTint = on ? Rgb{ 0.92, 0.72, 0.34 } : (nv ? Rgb{ 0.30, 0.34, 0.32 } : Rgb{ 0.20, 0.23, 0.24 });
-                sp::drawPatinaBrassButton(cr, r.x, r.y, r.w, r.h, tabTint, on, false, 6.0, true);
-                if (on) cairo_set_source_rgb(cr, 0.12, 0.08, 0.04); else cairo_set_source_rgb(cr, nv ? 0.90 : 0.48, nv ? 0.86 : 0.48, nv ? 0.78 : 0.46);
+                const Rgb tabTint = muted ? (on ? Rgb{ 0.44, 0.26, 0.20 } : Rgb{ 0.24, 0.16, 0.16 })
+                                          : (on ? Rgb{ 0.92, 0.72, 0.34 } : (nv ? Rgb{ 0.30, 0.34, 0.32 } : Rgb{ 0.20, 0.23, 0.24 }));
+                sp::drawPatinaBrassButton(cr, r.x, r.y, r.w, r.h, tabTint, on && !muted, false, 6.0, true);
+                if (muted) cairo_set_source_rgba(cr, 0.78, 0.68, 0.62, 0.62);
+                else if (on) cairo_set_source_rgb(cr, 0.12, 0.08, 0.04);
+                else cairo_set_source_rgb(cr, nv ? 0.90 : 0.48, nv ? 0.86 : 0.48, nv ? 0.78 : 0.46);
             }
             else
             {
                 rrect(cr, r.x, r.y, r.w, r.h, 6);
-                if (on) cairo_set_source_rgb(cr, 0.93, 0.62, 0.25); else cairo_set_source_rgb(cr, 0.17, 0.18, 0.21);
+                if (muted) cairo_set_source_rgb(cr, on ? 0.32 : 0.16, on ? 0.18 : 0.13, on ? 0.18 : 0.14);
+                else if (on) cairo_set_source_rgb(cr, 0.93, 0.62, 0.25);
+                else cairo_set_source_rgb(cr, 0.17, 0.18, 0.21);
                 cairo_fill(cr);
-                if (on) cairo_set_source_rgb(cr, 0.08, 0.08, 0.09); else cairo_set_source_rgb(cr, nv ? 0.88 : 0.45, nv ? 0.89 : 0.46, nv ? 0.92 : 0.5);
+                if (muted) cairo_set_source_rgba(cr, 0.78, 0.66, 0.66, 0.62);
+                else if (on) cairo_set_source_rgb(cr, 0.08, 0.08, 0.09);
+                else cairo_set_source_rgb(cr, nv ? 0.88 : 0.45, nv ? 0.89 : 0.46, nv ? 0.92 : 0.5);
             }
-            text(cr, std::string("LANE ") + (char)('A' + l), r.x + r.w / 2, r.y + 19, 12.0, true);
-            char b[24]; std::snprintf(b, sizeof b, nv == 0 ? "off" : (nv == 1 ? "mono" : "%d voices"), nv);
-            text(cr, b, r.x + r.w / 2, r.y + 35, 9.8);
+            if (muted && spMode)
+            {
+                text(cr, std::string("LANE ") + (char)('A' + l), r.x + r.w / 2, r.y + 15.0, 11.2, true);
+                sp::drawCrossedBucket(cr, r.x + r.w * 0.5, r.y + 29.0, 21.0);
+            }
+            else
+            {
+                text(cr, std::string("LANE ") + (char)('A' + l), r.x + r.w / 2, r.y + 19, 12.0, true);
+                char b[24];
+                if (muted) std::snprintf(b, sizeof b, "MUTED");
+                else std::snprintf(b, sizeof b, nv == 0 ? "off" : (nv == 1 ? "mono" : "%d voices"), nv);
+                text(cr, b, r.x + r.w / 2, r.y + 35, 9.8);
+                if (muted)
+                {
+                    cairo_save(cr);
+                    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+                    const double m = 10.0;
+                    cairo_set_line_width(cr, 3.2); cairo_set_source_rgba(cr, 0.06, 0.04, 0.04, 0.50);
+                    cairo_move_to(cr, r.x + m, r.y + 8.0); cairo_line_to(cr, r.x + r.w - m, r.y + r.h - 8.0); cairo_stroke(cr);
+                    cairo_move_to(cr, r.x + r.w - m, r.y + 8.0); cairo_line_to(cr, r.x + m, r.y + r.h - 8.0); cairo_stroke(cr);
+                    cairo_set_line_width(cr, 1.8); cairo_set_source_rgba(cr, 0.95, 0.26, 0.22, 0.78);
+                    cairo_move_to(cr, r.x + m, r.y + 8.0); cairo_line_to(cr, r.x + r.w - m, r.y + r.h - 8.0); cairo_stroke(cr);
+                    cairo_move_to(cr, r.x + r.w - m, r.y + 8.0); cairo_line_to(cr, r.x + m, r.y + r.h - 8.0); cairo_stroke(cr);
+                    cairo_restore(cr);
+                }
+            }
         }
         // preset (< and > are heavy brushed patina brass buttons!)
         auto button = [&](const Rect& r, const char* s) {
@@ -906,8 +1002,7 @@ private:
         {
             const std::string pn = h_.programName(h_.program());
             double fs = 14.5;
-            cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
-            cairo_set_font_size(cr, fs);
+            ebui::applyUiFont(cr, true, fs);
             cairo_text_extents_t e; cairo_text_extents(cr, pn.c_str(), &e);
             const double maxW = nameR_.w - 46.0;
             if (e.width > maxW && e.width > 1.0) fs *= maxW / e.width;
@@ -1030,9 +1125,9 @@ private:
 
         if (page() == 0 && std::strcmp(s.title, "BBD RESONATOR") == 0)
         {
-            const int st = f_.stagesId >= 0 ? (int)std::lround(h_.getNorm(lane_ * f_.laneParams + f_.stagesId) * 3.0f) : 2;
+            const int st = f_.stagesId >= 0 ? (int)std::lround(h_.getNorm(lane_ * f_.laneParams + f_.stagesId) * (h_.steps(lane_ * f_.laneParams + f_.stagesId) - 1)) : 4;
             const float lv = anim ? (float)anim_.resLv : (h_.meter ? (float)meterPos(h_.meter(lane_, 7)) : 0.0f);
-            sp::drawBbdConduitAndWheel(cr, r.x, r.y, r.w, st, lv, anim ? anim_.resPhase : 0.0);
+            sp::drawBbdConduitAndWheel(cr, r.x, r.y, s.gtabs ? (r.w - 154.0) : r.w, st, lv, anim ? anim_.resPhase : 0.0);
         }
         if (page() == 0 && std::strcmp(s.title, "OUTPUT") == 0)
         {
@@ -1040,12 +1135,12 @@ private:
         }
         if (page() == 1 && std::strcmp(s.title, "BBD CHORUS") == 0)
         {
-            const double gx0 = r.x + 126.0, gx1 = r.x + r.w - 24.0;
+            const double gx0 = r.x + 126.0, gx1 = (s.gtabs ? r.x + r.w - 122.0 : r.x + r.w - 24.0);
             sp::drawFxBbdConduit(cr, gx0, gx1, r.y, anim ? (float)anim_.chLv : 0.0f, anim ? anim_.chPhase : 0.0);
         }
         if (page() == 1 && std::strcmp(s.title, "BBD DELAY") == 0)
         {
-            const double gx0 = r.x + 126.0, gx1 = (s.gtabs ? r.x + r.w - 172.0 : r.x + r.w - 24.0);
+            const double gx0 = r.x + 126.0, gx1 = (s.gtabs ? r.x + r.w - 224.0 : r.x + r.w - 24.0);
             sp::drawFxBbdConduit(cr, gx0, gx1, r.y, anim ? (float)anim_.dlLv : 0.0f, anim ? anim_.dlPhase : 0.0);
         }
         if (page() == 1 && s.cauldronVessel)
@@ -1616,7 +1711,14 @@ private:
         const double cx = k.r.x + k.r.w / 2;
         const bool hot = (int)c == hover_ || (int)c == drag_;
         const bool dim = dimmed(k);
-        if (dim) cairo_push_group(cr);
+        if (dim)
+        {
+            // Clip group to this control's bounding box so dimmed controls don't allocate a full-window offscreen surface!
+            cairo_save(cr);
+            cairo_rectangle(cr, k.r.x - 18.0, k.r.y - 18.0, k.r.w + 36.0, k.r.h + 36.0);
+            cairo_clip(cr);
+            cairo_push_group(cr);
+        }
         const std::string val = h_.text(id, v);
         if (k.kind == Kind::Fader)
         {
@@ -1684,7 +1786,7 @@ private:
             if (!spMode) { rrect(cr, cx - 11, yv - 5, 22, 10, 3); cairo_set_source_rgb(cr, hot ? 0.98 : 0.88, hot ? 0.98 : 0.89, hot ? 0.98 : 0.92); cairo_fill(cr); }
             cairo_set_source_rgb(cr, hot ? 1.0 : (spMode ? 0.92 : 0.82), hot ? 0.92 : (spMode ? 0.88 : 0.83), hot ? 0.75 : (spMode ? 0.78 : 0.88));
             text(cr, shownVal, cx, k.r.y + k.r.h - (inBlender ? 4.0 : 9.0), shownVal.size() > 6 ? 9.0 : 10.2);
-            if (dim) { cairo_pop_group_to_source(cr); cairo_paint_with_alpha(cr, 0.3); }
+            if (dim) { cairo_pop_group_to_source(cr); cairo_paint_with_alpha(cr, 0.3); cairo_restore(cr); }
             return;
         }
         if (k.kind == Kind::Box)
@@ -1747,9 +1849,10 @@ private:
         {
             const int st = h_.steps(id);
             const int sel = (int)std::lround(v * (st - 1));
-            if (spMode && !k.global && k.id == f_.stagesId)
+            const bool isStageCounter = spMode && ((!k.global && k.id == f_.stagesId) || (k.global && (k.id == f_.chStagesId || k.id == f_.dlStagesId)));
+            if (isStageCounter)
             {
-                sp::drawStageCounter(cr, cx, k.r.y, sel, val, hot);
+                sp::drawStageCounter(cr, cx, k.r.y, sel, st, val, hot);
             }
             else if (spMode && st == 2)
             {
@@ -1773,7 +1876,7 @@ private:
                 }
                 double fs = val.size() > 5 ? 12 : 15;
                 {
-                    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD); cairo_set_font_size(cr, fs);
+                    ebui::applyUiFont(cr, true, fs);
                     cairo_text_extents_t e; cairo_text_extents(cr, val.c_str(), &e);
                     if (e.width > bw - 10) fs *= (bw - 10) / e.width;
                 }
@@ -1823,7 +1926,7 @@ private:
             text(cr, isChoice ? ">" : "+", bx + bw - 10, by + 24.5, isChoice ? 15 : 18, true);
             double fs = val.size() > 5 ? 11.0 : (val.size() > 3 ? 12.5 : 16.0);
             {
-                cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD); cairo_set_font_size(cr, fs);
+                ebui::applyUiFont(cr, true, fs);
                 cairo_text_extents_t e; cairo_text_extents(cr, val.c_str(), &e);
                 if (e.width > bw - 28.0) fs *= (bw - 28.0) / e.width;
             }
@@ -1858,15 +1961,35 @@ private:
             }
             else
             {
-                for (int i = 1; i < st; ++i)
-                {
-                    const double dx = cx + (i - st / 2.0) * 8.8;
-                    if (isVoices) sp::drawEdisonLamp(cr, dx, by + bh + 15.0, i <= n);
-                    else
+                if (st > 9)
+                {   // 16 voices: two tidy banks of 8 Edison lamps (1..8 top row, 9..16 bottom row)
+                    const int perRow = (st - 1 + 1) / 2;
+                    for (int i = 1; i < st; ++i)
                     {
-                        rrect(cr, dx - 3, by + bh + 10, 6, 8, 1.5);
-                        if (i <= n) cairo_set_source_rgb(cr, a.r, a.g, a.b); else cairo_set_source_rgb(cr, 0.25, 0.26, 0.3);
-                        cairo_fill(cr);
+                        const int row = (i - 1) / perRow, col = (i - 1) % perRow;
+                        const double dx = cx + (col - (perRow - 1) * 0.5) * 9.0;
+                        const double dy = by + bh + 10.5 + row * 10.5;
+                        if (isVoices) sp::drawEdisonLamp(cr, dx, dy, i <= n);
+                        else
+                        {
+                            rrect(cr, dx - 3, dy - 3, 6, 6, 1.5);
+                            if (i <= n) cairo_set_source_rgb(cr, a.r, a.g, a.b); else cairo_set_source_rgb(cr, 0.25, 0.26, 0.3);
+                            cairo_fill(cr);
+                        }
+                    }
+                }
+                else
+                {
+                    for (int i = 1; i < st; ++i)
+                    {
+                        const double dx = cx + (i - st / 2.0) * 8.8;
+                        if (isVoices) sp::drawEdisonLamp(cr, dx, by + bh + 15.0, i <= n);
+                        else
+                        {
+                            rrect(cr, dx - 3, by + bh + 10, 6, 8, 1.5);
+                            if (i <= n) cairo_set_source_rgb(cr, a.r, a.g, a.b); else cairo_set_source_rgb(cr, 0.25, 0.26, 0.3);
+                            cairo_fill(cr);
+                        }
                     }
                 }
             }
@@ -1879,11 +2002,19 @@ private:
             {
                 const bool pct = h_.isPercent && h_.isPercent(id);
                 const bool isFb = !k.global && k.id == f_.feedbackId;
-                const bool isExtIn = !k.global && k.id == f_.extInId;
+                const bool isExtIn   = !k.global && k.id == f_.extInId;
+                const bool isPreDrv  = !k.global && k.id == f_.preDriveId;
+                const bool isAmpDrv  = !k.global && k.id == f_.ampDriveId;
                 if (isExtIn)
                 {
                     const double mlv = h_.meter ? meterPos(h_.meter(lane_, 3)) : 0.0;
-                    sp::drawExtInMeterGauge(cr, cx, cy, rad, v, mlv, a, hot);
+                    sp::drawExtInMeterGauge(cr, cx, cy, rad, v, mlv, a, hot, "IN");
+                }
+                else if (isPreDrv || isAmpDrv)
+                {
+                    const int mIdx = isPreDrv ? 9 : 10;
+                    const double mlv = h_.meter ? std::clamp((double)h_.meter(lane_, mIdx), 0.0, 1.0) : 0.0;
+                    sp::drawExtInMeterGauge(cr, cx, cy, rad, v, mlv, a, hot, isPreDrv ? "PRE" : "AMP");
                 }
                 else if (pct) sp::drawRedGateValve(cr, cx, cy, rad, v, h_.bipolar(id), a, hot, isFb);
                 else sp::drawPressureGauge(cr, cx, cy, rad, v, h_.bipolar(id), a, hot);
@@ -1951,7 +2082,7 @@ private:
                 text(cr, shownVal, cx, spMode ? (cy + rad + 20.0) : (cy + 24 + 21), spMode ? 12.0 : 11.5);
             }
         }
-        if (dim) { cairo_pop_group_to_source(cr); cairo_paint_with_alpha(cr, 0.3); }
+        if (dim) { cairo_pop_group_to_source(cr); cairo_paint_with_alpha(cr, 0.3); cairo_restore(cr); }
     }
     void drawList(cairo_t* cr)
     {
@@ -1988,9 +2119,10 @@ private:
     bool dragMod_ = false;
     double dragX_ = 0, dragY_ = 0, dragVx_ = 0, dragV_ = 0, lastX_ = -100, lastY_ = -100;
     std::chrono::steady_clock::time_point lastClick_{};
-    // Offscreen static chassis cache (rebuilt only on skin/tab/lane/model change -> ultra-low CPU during animation!)
+    // Offscreen static chassis cache (rebuilt only on skin/tab/lane/model/size change -> ultra-low CPU during animation!)
     cairo_surface_t* bgCache_ = nullptr;
     uint64_t bgKey_ = 0;
+    int bgW_ = 0, bgH_ = 0;
     // Live flywheel animation physics state (Steamworks mode only)
     struct AnimState
     {
@@ -2075,10 +2207,11 @@ public:
         sized_ = true;
         if (hwnd_ && IsWindow(hwnd_))
         {
+            const bool sizeChanged = (w_ != cw_ || h_ != ch_);
             SetWindowPos(hwnd_, nullptr, 0, 0, w_, h_, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
             allocBackbuffer(w_, h_);
+            if (sizeChanged) { lastResize_ = std::chrono::steady_clock::now(); resizePending_ = true; }
             dirty_ = true;
-            redrawNow();
             InvalidateRect(hwnd_, nullptr, FALSE);
         }
     }
@@ -2162,14 +2295,17 @@ private:
     void redrawNow()
     {
         if (!surf_ || cw_ <= 0 || ch_ <= 0) return;
+        const auto now = std::chrono::steady_clock::now();
+        const bool fastResize = resizePending_ && (now - lastResize_ < std::chrono::milliseconds(160));
         cairo_t* cr = cairo_create(surf_);
         cairo_scale(cr, (double)cw_ / (double)Ui::W, (double)ch_ / (double)Ui::H);
-        ui_.draw(cr);
+        ui_.draw(cr, cw_, ch_, fastResize);
         cairo_destroy(cr);
         cairo_surface_flush(surf_);
         shown_ = ui_.stateHash();
         dirty_ = false;
-        lastPaint_ = std::chrono::steady_clock::now();
+        if (!fastResize) resizePending_ = false;
+        lastPaint_ = now;
     }
 
     LRESULT handleMsg(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -2183,8 +2319,10 @@ private:
                 const int nw = LOWORD(lp), nh = HIWORD(lp);
                 if (nw > 0 && nh > 0)
                 {
+                    const bool sizeChanged = (nw != cw_ || nh != ch_);
                     w_ = nw; h_ = nh;
                     allocBackbuffer(nw, nh);
+                    if (sizeChanged) { lastResize_ = std::chrono::steady_clock::now(); resizePending_ = true; }
                     dirty_ = true;
                     InvalidateRect(hwnd, nullptr, FALSE);
                 }
@@ -2206,6 +2344,7 @@ private:
                 const uint64_t hsh = ui_.stateHash();
                 if (hsh != shown_) dirty_ = true;
                 const auto now = std::chrono::steady_clock::now();
+                if (resizePending_ && now - lastResize_ >= std::chrono::milliseconds(160)) dirty_ = true;
                 const auto minGap = (down_ || !ui_.isAnimating()) ? std::chrono::milliseconds(15) : std::chrono::milliseconds(30);
                 if (dirty_ && now - lastPaint_ >= minGap)
                 {
@@ -2239,15 +2378,26 @@ private:
                     tracking_ = true;
                 }
                 const int mx = GET_X_LPARAM(lp), my = GET_Y_LPARAM(lp);
-                if (down_) ui_.mouseDrag(sx(mx), sy(my));
-                else ui_.hover(sx(mx), sy(my));
-                dirty_ = true;
-                if (down_) { redrawNow(); InvalidateRect(hwnd, nullptr, FALSE); }
+                if (down_)
+                {
+                    ui_.mouseDrag(sx(mx), sy(my));
+                    dirty_ = true;
+                    // Coalesce high-Hz mouse drags to ~60 fps so GUI thread never backs up behind WM_MOUSEMOVE
+                    if (std::chrono::steady_clock::now() - lastPaint_ >= std::chrono::milliseconds(16))
+                    {
+                        redrawNow();
+                        InvalidateRect(hwnd, nullptr, FALSE);
+                    }
+                }
+                else if (ui_.hover(sx(mx), sy(my)))
+                {
+                    dirty_ = true;
+                }
                 return 0;
             }
             case WM_MOUSELEAVE:
                 tracking_ = false;
-                if (!down_) { ui_.hover(-1, -1); dirty_ = true; }
+                if (!down_ && ui_.hover(-1, -1)) dirty_ = true;
                 return 0;
             case WM_LBUTTONUP:
             case WM_RBUTTONUP:
@@ -2315,9 +2465,9 @@ private:
     cairo_surface_t* surf_ = nullptr;
     int w_ = Ui::W, h_ = Ui::H, cw_ = 0, ch_ = 0;
     double scale_ = 1.0;
-    bool visible_ = true, down_ = false, tracking_ = false, dirty_ = true, sized_ = false;
+    bool visible_ = true, down_ = false, tracking_ = false, dirty_ = true, sized_ = false, resizePending_ = false;
     uint64_t shown_ = 0;
-    std::chrono::steady_clock::time_point lastPaint_{};
+    std::chrono::steady_clock::time_point lastPaint_{}, lastResize_{};
 };
 #else
 // The X11 child window (own thread, own Display), drawing scaled to any size with the editor's aspect.
@@ -2406,7 +2556,7 @@ private:
                 cairo_t* cr = cairo_create(surf);
                 cairo_push_group(cr);
                 cairo_scale(cr, cw / (double)Ui::W, ch / (double)Ui::H);
-                ui_.draw(cr);
+                ui_.draw(cr, cw, ch);
                 cairo_pop_group_to_source(cr); cairo_paint(cr);
                 cairo_destroy(cr); cairo_surface_flush(surf); XFlush(d);
             }
@@ -2430,7 +2580,7 @@ inline bool renderPng(Ui& ui, const char* path, int w = Ui::W, int h = Ui::H)
     cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_RGB24, w, h);
     cairo_t* cr = cairo_create(s);
     cairo_scale(cr, w / (double)Ui::W, h / (double)Ui::H);
-    ui.draw(cr);
+    ui.draw(cr, w, h);
     cairo_destroy(cr);
     const bool ok = cairo_surface_write_to_png(s, path) == CAIRO_STATUS_SUCCESS;
     cairo_surface_destroy(s);

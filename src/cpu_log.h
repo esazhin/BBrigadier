@@ -77,7 +77,7 @@ private:
             if (FILE* f = std::fopen(path_.c_str(), restart ? "w" : "a"))
             {
                 if (restart) bytes = std::fprintf(f, "BBrigadier CPU log: process() time / the block's real time, per 5 s (avg = mean, peak = worst block).\n"
-                                                     "cards = voice cards sounding at the peak (both lanes, up to 16).\n");
+                                                     "cards = maximum simultaneous voice cards in the interval (both lanes, up to 32).\n");
                 bytes += std::fprintf(f, "%s\n", line);
                 std::fclose(f); fresh = false;
             }
