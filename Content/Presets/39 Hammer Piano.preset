@@ -3,8 +3,11 @@
 # Brightness 80 %, Hi-Fi chip at 4096 stages, Key -> Level. Measured against Eugene's piano recording: 20 dB soft..hard,
 # hard hits ~1.6-1.9 kHz centroid (piano ~2 kHz); soft hits still brighter than a piano's.
 # 2026-12-13 Eugene's update (Bitwig): FB TRACK 91, strike at 1/3, heavier hammer, more thud, unison 2, Cloud reverb.
+# 2026-12-13 velocity -> cutoffs as in BBrandissiano (Eugene): exciter 1 filter (370 Hz + vel 63 %) and output filter (1.7 kHz +
+# vel 39 %: ~3 kHz at vel 32, ~7 kHz at 64, open at 127). The hammer itself is velocity-driven (force, brightness).
 name = Hammer Piano
 exlvl = 100
+eatt = 0.0299999993
 evel = 0
 incut = 18000
 fb = 88.1363831
@@ -19,12 +22,20 @@ level = -1.03099823
 voices = 16
 analog = 10
 sendch = 2.27272725
+m1src = 5
+m1dst = 112
+m1dep = 62.7272644
 m2src = 6
 m2dst = 40
 m2dep = -39.9999962
 m3src = 6
 m3dst = 31
 m3dep = -0.909088135
+m4src = 5
+m4dst = 142
+m4dep = 38.6363678
+f1cut = 370.861572
+ofcut = 1727.40259
 f1model = 1
 unison = 2
 bbdchip = 3
