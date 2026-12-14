@@ -2,6 +2,47 @@
 // (split out of render.cpp, 2026-12-13: verbatim; included by render.cpp, one translation unit)
 #pragma once
 
+// SET=id=value,id=value: plain values by parameter id (b_ = lane B); COPYAB=1 first copies lane A's params to lane B
+static void applySet(ExciteBBD& e)
+{
+    if (std::getenv("COPYAB"))
+        for (int k = 0; k < ExciteBBD::kLaneParams; ++k) e.set(ExciteBBD::laneIndex(1, k), e.get(ExciteBBD::laneIndex(0, k)));
+    const char* set = std::getenv("SET");
+    if (!set) return;
+    std::string all = set; size_t p0 = 0;
+    while (p0 < all.size())
+    {
+        size_t c = all.find(',', p0); if (c == std::string::npos) c = all.size();
+        const std::string kv = all.substr(p0, c - p0); const size_t eq = kv.find('=');
+        bool found = false;
+        if (eq != std::string::npos)
+            for (int i = 0; i < e.numParams(); ++i)
+                if (e.param(i).id == kv.substr(0, eq)) { e.set(i, (float)std::atof(kv.c_str() + eq + 1)); found = true; break; }
+        if (!found) std::fprintf(stderr, "SET: no parameter %s\n", kv.c_str());
+        p0 = c + 1;
+    }
+}
+
+// a factory preset file from the engine's state (non-defaults), then read back as the plugin would
+static int writePresetFile(ExciteBBD& e, const char* path, const std::string& name)
+{
+    FILE* f = std::fopen(path, "w"); if (!f) { std::perror(path); return 1; }
+    std::fprintf(f, "# BBrigadier preset: \"id = value\" (plain values); anything not listed = default\nname = %s\n", name.c_str());
+    int n = 0;
+    for (int i = 0; i < e.numParams(); ++i)
+    {
+        const auto& p = e.param(i); const float v = e.get(i);
+        if (std::fabs(v - p.def) > 1e-6f * (p.max - p.min)) { presetfile::write(f, p.id, v); ++n; }
+    }
+    std::fclose(f); std::printf("%s: %s, %d values\n", path, name.c_str(), n);
+    presetfile::Entry back; Host h2; float worst = 0; int wi = -1;
+    if (presetfile::parse(path, back))
+        for (const auto& kv : back.values) for (int i = 0; i < h2.e.numParams(); ++i) if (h2.e.param(i).id == kv.first) h2.e.set(i, kv.second);
+    for (int i = 0; i < e.numParams(); ++i) { const float d = std::fabs(e.get(i) - h2.e.get(i)); if (d > worst) { worst = d; wi = i; } }
+    std::printf("read back: worst difference %g%s%s\n", worst, wi >= 0 ? " at " : "", wi >= 0 ? e.param(wi).id.c_str() : "");
+    return 0;
+}
+
 static int cmdPlay(const std::string& cmd, int argc, char** argv)
 {
     if (cmd == "guirace")
@@ -54,22 +95,13 @@ static int cmdPlay(const std::string& cmd, int argc, char** argv)
     {
         Host h;
         if (!loadMdPreset(h.e, argv[2])) { std::fprintf(stderr, "cannot load %s\n", argv[2]); return 1; }
-        const std::string name = argc >= 5 ? argv[4] : presetfile::nameFromFile(argv[3]);
-        FILE* f = std::fopen(argv[3], "w"); if (!f) { std::perror(argv[3]); return 1; }
-        std::fprintf(f, "# BBrigadier preset: \"id = value\" (plain values); anything not listed = default\nname = %s\n", name.c_str());
-        int n = 0;
-        for (int i = 0; i < h.e.numParams(); ++i)
-        {
-            const auto& p = h.e.param(i); const float v = h.e.get(i);
-            if (std::fabs(v - p.def) > 1e-6f * (p.max - p.min)) { presetfile::write(f, p.id, v); ++n; }
-        }
-        std::fclose(f); std::printf("%s: %s, %d values\n", argv[3], name.c_str(), n);
-        presetfile::Entry back; Host h2; float worst = 0; int wi = -1;   // read it back as the plugin would
-        if (presetfile::parse(argv[3], back))
-            for (const auto& kv : back.values) for (int i = 0; i < h2.e.numParams(); ++i) if (h2.e.param(i).id == kv.first) h2.e.set(i, kv.second);
-        for (int i = 0; i < h.e.numParams(); ++i) { const float d = std::fabs(h.e.get(i) - h2.e.get(i)); if (d > worst) { worst = d; wi = i; } }
-        std::printf("read back: worst difference %g%s%s\n", worst, wi >= 0 ? " at " : "", wi >= 0 ? h.e.param(wi).id.c_str() : "");
-        return 0;
+        return writePresetFile(h.e, argv[3], argc >= 5 ? argv[4] : presetfile::nameFromFile(argv[3]));
+    }
+    if (cmd == "mkpreset" && argc >= 5)   // mkpreset <program> <out.preset> <name>: a program + COPYAB / SET -> a preset file
+    {
+        Host h; h.e.setProgram(findProgram(h.e, argv[2])); h.e.reset();
+        applySet(h.e);
+        return writePresetFile(h.e, argv[3], argv[4]);
     }
     if (cmd == "render" && argc >= 4)
     {
@@ -94,21 +126,7 @@ static int cmdPlay(const std::string& cmd, int argc, char** argv)
     {   // chord <program> <out.wav> <notes...>: held 4 s (HOLD=s, VEL=velocity) together, then 2 s release
         Host h(std::getenv("SR") ? std::atof(std::getenv("SR")) : 48000.0);   // SR=sample rate (default 48000)
         h.e.setProgram(findProgram(h.e, argv[2])); h.e.reset();
-        if (const char* set = std::getenv("SET"))   // SET=id=value,id=value: plain values by parameter id (b_ = lane B)
-        {
-            std::string all = set; size_t p0 = 0;
-            while (p0 < all.size())
-            {
-                size_t c = all.find(',', p0); if (c == std::string::npos) c = all.size();
-                const std::string kv = all.substr(p0, c - p0); const size_t eq = kv.find('=');
-                bool found = false;
-                if (eq != std::string::npos)
-                    for (int i = 0; i < h.e.numParams(); ++i)
-                        if (h.e.param(i).id == kv.substr(0, eq)) { h.e.set(i, (float)std::atof(kv.c_str() + eq + 1)); found = true; break; }
-                if (!found) std::fprintf(stderr, "SET: no parameter %s\n", kv.c_str());
-                p0 = c + 1;
-            }
-        }
+        applySet(h.e);
         std::vector<mpc::MidiEvent> on, off;
         const int vel = std::getenv("VEL") ? std::atoi(std::getenv("VEL")) : 100;   // VEL=1..127 (default 100)
         for (int k = 4; k < argc; ++k) { on.push_back(mpc::MidiEvent::noteOn(0, std::atoi(argv[k]), vel, 0)); off.push_back(mpc::MidiEvent::noteOff(0, std::atoi(argv[k]), 0)); }
