@@ -434,6 +434,11 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   neighbours within ~3 dB, higher notes decay faster in order. Hi-Fi presets' loudness moved <= 0.3 dB. To check a
   preset: per-note decay at a fixed time over a run of semitones (scratchpad hp/dec2.sh did it with render chord SET=);
   compare with SR=96000. Eugene: changing preset sound is fine when it improves them.
+- HALL REVERB (2026-12-13, Eugene: "not working" = too short / small, masked): at the size's nominal decay the Hall was
+  the SHORTEST engine (impulse T60 at Bucket: Hall 1.7 s, Plate 2.4, Cloud 3.8). Now kHallLen x1.6 (Spoon..Bucket) ..
+  x1.0 (Silo) and per-size level kHallTrim = the mean of Cloud and Plate +1 dB (darker) on a plucked chord.
+  `render rvmeasure` (RV_PLUCK=1: chord input) prints T60 and wet energy per engine x size; `render rvswitch [seq]`
+  switches engines while playing. Presets with Hall: 20, 21, 22, 28 (their reverb is longer now).
 - DRUM RESONATOR - EXT IN IS ALWAYS THE LAST FACTORY PRESET (Eugene: the external-input example): file 99 ...; new
   presets take numbers below it.
 - SAMPLE EXCITER (v1.1, 2026-12-13, Eugene's design "EXT IN with pre-loaded samples"): src/voice/sample_player.h.

@@ -4,6 +4,43 @@
 
 static int cmdFx(const std::string& cmd, int argc, char** argv)
 {
+    if (cmd == "rvmeasure")
+    {   // MASTER REVERB alone: a 10 ms noise burst in, per engine x size: T60 (Schroeder, -5..-35 dB) and wet energy (dB)
+        const double sr = 48000.0; const int n = (int)(40 * sr);
+        for (int eng = 0; eng < 3; ++eng)
+        {
+            std::printf("%-6s", eng == 0 ? "Cloud" : eng == 1 ? "Plate" : "Hall");
+            for (int z = 0; z < excite::kNumRooms; ++z)
+            {
+                excite::MasterReverb rv; rv.prepare(sr); rv.set(eng, z, 0.5f, 0.5f, 0.0f);
+                std::vector<float> iL(n, 0.0f), iR(n, 0.0f), oL(n, 0.0f), oR(n, 0.0f);
+                if (std::getenv("RV_PLUCK"))
+                {   // a plucked C major chord (saws, 0.3 s decay, one-pole 3 kHz): musical material for the LEVEL trims
+                    float lp = 0.0f; const float g = 1.0f - std::exp(-2.0f * 3.14159265f * 3000.0f / (float)sr);
+                    for (int i = 0; i < (int)(1.5 * sr); ++i)
+                    {
+                        const double t = i / sr; float v = 0.0f;
+                        for (double f : { 130.81, 196.0, 261.63, 329.63 }) v += (float)(2.0 * std::fmod(f * t, 1.0) - 1.0);
+                        lp += g * (0.15f * v * (float)std::exp(-t / 0.3) - lp); iL[(size_t)i] = iR[(size_t)i] = lp;
+                    }
+                }
+                else
+                {
+                    uint32_t s = 12345; for (int i = 0; i < (int)(0.01 * sr); ++i) { s = s * 1664525u + 1013904223u; iL[(size_t)i] = iR[(size_t)i] = (float)((int32_t)s) / 2147483648.0f * 0.5f; }
+                }
+                for (int o = 0; o < n; o += 256) rv.process(iL.data() + o, iR.data() + o, oL.data() + o, oR.data() + o, std::min(256, n - o), 1.0f);
+                std::vector<double> e(n); double tot = 0;
+                for (int i = n - 1; i >= 0; --i) { tot += (double)oL[(size_t)i] * oL[(size_t)i] + (double)oR[(size_t)i] * oR[(size_t)i]; e[(size_t)i] = tot; }
+                int i5 = -1, i35 = -1;
+                for (int i = 0; i < n; ++i) { const double db = 10 * std::log10(e[(size_t)i] / tot + 1e-30); if (i5 < 0 && db < -5) i5 = i; if (i35 < 0 && db < -35) { i35 = i; break; } }
+                const double t60 = i35 > i5 && i5 >= 0 ? (i35 - i5) / sr * 2.0 : -1;
+                const double early = tot - e[(size_t)(std::getenv("RV_PLUCK") ? 3.0 : 1.5) * (size_t)sr];   // the first 1.5 s (pluck: 3 s): what is heard in a mix
+                std::printf("  %s %5.2fs %5.1f/%5.1fdB", excite::MasterReverb::sizeName(z), t60, 10 * std::log10(tot + 1e-20), 10 * std::log10(early + 1e-20));
+            }
+            std::printf("\n");
+        }
+        return 0;
+    }
     if (cmd == "rvswitch")
     {   // MASTER REVERB engine switched while playing: wet level per 1 s segment (a pluck every 250 ms; the wet = the
         // render minus the same render with the reverb off). usage: rvswitch [engine sequence, e.g. 0212]

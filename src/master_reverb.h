@@ -177,7 +177,10 @@ private:
             const float s = (float)size_ / (float)(kNumRooms - 1);
             r1_->paramStorage[R1::rev1_roomsize] = 0.1f + 0.9f * s;
             r1_->paramStorage[R1::rev1_shape] = (float)std::min(3, size_ / 2);
-            r1_->paramStorage[R1::rev1_decaytime] = std::clamp(std::log2(std::max(decayS, 0.07f)), -4.0f, 6.0f);
+            // (Hall runs LONGER than the size's nominal time: at the nominal time it was the shortest engine - Bucket 1.7 s
+            //  vs Plate 2.4 / Cloud 3.8 - and sounded small and masked, Eugene 2026-12-13)
+            static constexpr float kHallLen[kNumRooms] = { 1.6f, 1.6f, 1.6f, 1.6f, 1.4f, 1.2f, 1.0f };
+            r1_->paramStorage[R1::rev1_decaytime] = std::clamp(std::log2(std::max(decayS * kHallLen[size_], 0.07f)), -4.0f, 6.0f);
             r1_->paramStorage[R1::rev1_predelay] = std::log2(std::max(preMs, 1.0f) / 1000.0f);
             r1_->paramStorage[R1::rev1_damping] = std::clamp(1.0f - std::log2(cutHz / 800.0f) / std::log2(19000.0f / 800.0f), 0.05f, 0.95f);
             r1_->paramStorage[R1::rev1_mix] = 1.0f;
@@ -190,6 +193,13 @@ private:
         if (engine_ == kPlate && r2_) r2_->initialize();
         else if (engine_ == kHall && r1_) r1_->initialize();
     }
+    // HALL level per size
+    float hallTrim() const
+    {
+        // (matched per size to the mean of Cloud and Plate +1 dB - the Hall is darker - on a plucked chord: render rvmeasure)
+        static constexpr float kHallTrim[kNumRooms] = { 0.318f, 0.462f, 0.426f, 0.307f, 0.278f, 0.286f, 0.291f };
+        return kHallTrim[size_];
+    }
     void runBlock()
     {
         alignas(16) float l[kBlock], r[kBlock];
@@ -199,8 +209,8 @@ private:
         {
             if (engine_ == kPlate && r2_) r2_->processBlock(l, r);
             else if (r1_) r1_->processBlock(l, r);
-            // level trims to CLOUD (measured wet energy, a pluck phrase at Bucket / Silo): Plate +4.7 dB, Hall -8 dB
-            const float trim = engine_ == kPlate ? 1.7f : 0.4f;
+            // level trims to CLOUD (measured wet energy, a pluck phrase at Bucket / Silo): Plate +4.7 dB; Hall per size
+            const float trim = engine_ == kPlate ? 1.7f : hallTrim();
             for (int i = 0; i < kBlock; ++i) { oL_[i] = trim * l[i]; oR_[i] = trim * r[i]; }
         }
     }
