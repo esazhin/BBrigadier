@@ -1,4 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 # ELECTRIC BASS (v1.0.0 redesign): Punchy fingerstyle P/J-bass through a classic 6SN7 + KT88 SVT tube bass rig,
 # blended with a tight direct DI sub-fundamental anchor on Lane B.
 # Lane A = heavy plucked bass string (MN3005 BBD + LADDER filter finger snap + Exc 2 fret/finger transient) into 6SN7/KT88.
@@ -9,7 +10,7 @@ exshape = 2.2
 exwarp = 32
 exnoise = 6
 nrate = 7500
-exlvl = 95
+exlvl = 100
 eatt = 0.35
 edec = 65
 esus = 0
@@ -27,7 +28,7 @@ x2shape = 1
 x2tune = 12
 x2noise = 40
 x2nrate = 9000
-x2lvl = 46
+x2lvl = 48.42
 x2att = 0.15
 x2dec = 10
 x2sus = 0
@@ -44,7 +45,7 @@ rdamp = 88
 fbcut = 4400
 drive = 18
 mix = 65
-level = -6.5
+level = -17.41
 analog = 18
 spread = 12
 voices = 4
@@ -62,7 +63,7 @@ tsag = 30
 b_voices = 4
 b_legato = 1
 b_exshape = 0.5
-b_exlvl = 85
+b_exlvl = 100
 b_eatt = 0.4
 b_edec = 1600
 b_esus = 18
@@ -82,8 +83,8 @@ b_rdamp = 88
 b_fbcut = 2200
 b_drive = 6
 b_mix = 38
-b_level = -11
+b_level = -22.87
 b_analog = 10
 b_spread = 8
-master = -9.2
-master_hq = -7.9
+master = 0
+master_hq = 1.3

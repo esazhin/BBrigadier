@@ -1,4 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = Brass Section
 # BRASS SECTION (matched 2026-12-10 to VSCO 2 CE trumpet / tenor trombone sustains, CC0, F3..F4). Brass = harmonics
 # 2..7 about level with the fundamental, then a steep fall (>5 kHz -35..-50 dB). Here: the saw mostly DRY (Dry/Wet
@@ -33,7 +34,7 @@ lrate = 5
 lpitch = 4
 analog = 50
 spread = 50
-level = -12
+level = -21.04
 fbtrack = 30
 mix = 25
 f1res = 50
@@ -68,7 +69,7 @@ b_fbcut = 20000
 b_drive = 25
 b_heat = 30
 b_color = 1300
-b_level = -14
+b_level = -23.04
 b_lrate = 5.4
 b_lpitch = 4
 b_analog = 55
@@ -88,5 +89,7 @@ rvsize = 3
 rvamt = 15
 unison = 1   # Dynamic on both lanes (Eugene 2026-12-10; steal clicks to investigate: HANDOFF.md item 7)
 b_unison = 1
-master = -7.0
-master_hq = -3.6
+master = 0
+master_hq = 3.4
+exlvl = 100
+b_exlvl = 100

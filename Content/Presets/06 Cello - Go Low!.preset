@@ -1,9 +1,10 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = Cello - Go Low!
 exshape = 2.13499999
 exnoise = 70
 nrate = 8010.8999
-exlvl = 82
+exlvl = 100
 edly = 0.5
 edec = 1063.40002
 esus = 34
@@ -22,4 +23,5 @@ ampdrv = 24
 tbass = 2
 tpres = 22
 tsag = 22
-master = -16.5
+master = 0
+level = -24.66

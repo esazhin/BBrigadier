@@ -1,4 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = Hollow Reed
 exshape = 3
 esus = 40
@@ -6,4 +7,6 @@ erel = 400
 fb = 81.742569
 pol = 1
 fbcut = 5000
-master = -16.2
+master = 0
+exlvl = 100
+level = -23.54

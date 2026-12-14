@@ -1,4 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = Wail Lead
 exshape = 0
 eatt = 12.75
@@ -11,4 +12,6 @@ drive = 50
 voices = 1
 glide = 250
 legato = 1
-master = -7.2
+master = 0
+exlvl = 100
+level = -14.51

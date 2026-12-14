@@ -370,3 +370,52 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
     chip bench on Row 4), Chorus/Delay chip benches moved onto Row 4 of `CHORUS`/`DELAY`, `Lane Mode`/`Split`/`Overlap` +
     `Lane Mute` on `A/B VOICE` & `A/B OUT`. All tests pass (`regress`, `render_mpc regress`, ASan `regress`, `pitch`,
     `stress`, `unistress`, `randomroll 200`, `clap_play`, `validate.py --strict`, `host_sim 32/128/512`).
+- v1.1 RESONATOR STIFFNESS / BRIGHTNESS + EXCITER 1 HAMMER (2026-12-13, Eugene: proper layout over v1.0 automation
+  compatibility; states load by param id so saved projects are fine, DAW automation lanes on lane B / globals move):
+  lane params appended after kTubeSag: kStiff, kBright, kHamMix..kHamThudHz ("stiff", "bright", "hammix", "hamhard",
+  "hammass", "hampos", "hamthud", "hamthz"). All 0 / mix 0 = bit-identical.
+  * STIFFNESS: 4 first-order allpasses in the loop (after the FB TRACK EQ); coefficient from StiffTable (voice.h, per
+    sample rate, shared): inharmonicity B = 4 s^2 x Bpiano(note), 50 % = Eugene's piano recording (8e-5 C2 .. 2e-3 C6),
+    solved from the loop phase. Their delay at f0 comes out of the chain; capped at 35 % of the period and by the room
+    the chain has (else the top notes died). The pitch test's estimator reads stretched tones sharp: check f0 by FFT.
+  * BRIGHTNESS: a high shelf in the loop (corner 2.5 f0) giving back s x the loss at 4 f0 (max 18 dB), cut until no
+    frequency up to 12 f0 keeps more loop gain than f0; normalised to unity at f0. Recomputed only when f0 / knob /
+    FB CUT move. C5 at 100 %: h2 -20 -> -2 dB, h3 -44 -> -13 dB.
+  * HAMMER (voice.h Hammer): a mass with a power-law tip (felt p 4 .. steel 1.4; contact 3 ms .. 0.08 ms at unit mass,
+    x sqrt(mass)) hitting the loop; the string at the contact point moves with the loop's returning wave + F/2Z and the
+    near-end reflection (STRIKE POS x period, inverted) - contact time, velocity brightness and bounces emerge.
+    Velocity curve (vel/127)^1.5. HAMMER mix crossfades exciter 1's oscillator out. The wave it launches is also heard
+    AT ONCE (with the loop output): at mix 100 the note otherwise started one loop trip late (5-8 ms of silence).
+    THUD v2 (Eugene: "pitched noise, a complex sound", a sine was heard as a second event): noise x the hammer's force
+    envelope (+ 12..45 ms tail with mass) through 4 body modes at THUD PITCH x 1 / 1.47 / 2.09 / 2.83 (Q 6), added
+    after the dry/wet and 0.5 x into the loop (commuted: the knock drives the string). Dials show material / weight.
+    Eugene's verdict on v1 (sine thud, gain 50): very quiet, still a pluck, thud a separate event; harmonics interesting.
+    Measured then: a piano's C4 spectrum barely changes over the first 100 ms and the PLUCK proto's harmonic balance
+    was closer to it than the hammer's (felt too flat: h3..h5 ~0 dB vs -13..-27): the hammer is not "more piano" by
+    spectrum - judge by ear (A/B renders), not by these numbers alone.
+  * Piano lesson (3 models failed with presets alone): a short exciter burst into a harmonic loop is a PLUCK whatever
+    its filter; the piano needs the hammer interaction + stretched partials + treble that survives. `render chord`
+    takes VEL=. Reference analysis scripts: scratchpad pn/an.py, cmp.py (not in the project). 38 Small Body Nylon is a
+    by-product (Eugene liked it). Open: soft hits still too bright (velocity brightness 2.2x vs a piano's ~7x).
+  * MPC: Q-Link / skin indices shift again: regenerate the MPC skin before any MPC build.
+- KEYS / SAMPLE EXCITER (2026-12-13, Eugene): LAYERED keys work better than one plucked loop (the Ember Analog Keys way:
+  lane A = a short HIT, lane B = a sustained saw shaped by AMP + output-filter envelopes, the resonator colouring it):
+  presets 40 Layer Keys, 41 Layer Keys Bright (+ Hammer Piano's overtones), 42 Bell Keys (+ Church Bells' attack: a
+  folded sine +19 st +37 ct through a 15 ms filter-envelope flash on lane A exciter 2; onset -10 -> -4 dB at 0 ms).
+  Measured attacks: piano level holds ~80 ms, brightness 1.7 -> 0.8 kHz over 600 ms; Church Bells flashes 6-7 kHz for
+  5-10 ms; short Hollow Reed notes drop 15 dB by 300 ms. SAMPLE EXCITER (planned, Eugene's design): a generic WAV exciter
+  = EXT IN fed from preloaded files (not "impact"); test with a slice of his piano: he preferred an 80 ms slice (vs 40 /
+  120) -> default length ~80 ms. `render` takes EXTWAV=<raw float32 mono> as the audio input from frame 0.
+- PRESET GAIN STAGING (2026-12-13, Eugene's rules): FACTORY PRESETS KEEP MASTER AT 0 (Level Out does the balancing;
+  "+4.8 master with -9 level out makes no sense"). Per lane the louder BLENDER side (EXC 1 / EXC 2) is at 100 % and the
+  other in proportion; then both used lanes' Level Out moved by one delta until the preset measures EXACTLY the
+  loudness it had before (K-weighted, chord C3 G3 C4 E4 G4 at vel 100, 2 s + 1 s; = the MPC 1.0 presets). master_hq
+  keeps its offset from master. A first pass normalising MASTER to a common -24.6 LUFS was rejected (Eugene). Scripts:
+  scratchpad norm/blend.py, norm/unity.py; backup of the presets before: scratchpad presets_backup_1713.
+  desktop (render) and MPC (render_mpc) engines measure identical on every preset (0.0 dB). SOLVED 2026-12-13: the
+  ~14 dB Bitwig-vs-MPC gap was the Linux tray volume of the MPC output at 60 % (PipeWire's cubic curve: 0.6^3 =
+  -13.3 dB). At 100 % they match. Check the system mixer before chasing level differences in the plugin. BLENDER = the drive
+  into the BBD loop, not only a gain stage. Drum Resonator - Ext In untouched (needs input).
+- HAMMER VERDICT (Eugene 2026-12-13, after the thud v2 timing fix + the hammer's direct wave + x2 level, heard at the
+  right volume): 39 Hammer Piano is "super playable, some good sounds" - the timing (thud and strike as one event,
+  the note starting at the strike instead of one loop trip later) made the big difference. Keep the HAMMER.

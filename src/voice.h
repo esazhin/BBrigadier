@@ -17,6 +17,8 @@
 
 #include <cmath>
 #include <complex>
+#include <mutex>
+#include <memory>
 #include <cstdint>
 #include <cstring>
 
@@ -508,10 +510,17 @@ inline float xyWeight(float v, int side)
     return v >= 0.5f ? 1.0f : (v <= 0.0f ? 0.0f : std::sin(kPi * v));
 }
 
+// HAMMER (2026-12-13, Eugene): exciter 1 as a struck hammer - a mass with a nonlinear tip (felt .. steel) that hits the
+// resonator's loop and is pushed back by it (Hunt-Crossley-free power-law contact, the Chaigne / Bank piano hammer).
+// mix 0 = off (bit-identical); hard 0 felt .. 1 steel; mass 0 light .. 1 heavy (press); pos = strike position as a
+// fraction of the loop (1/8: the 8th harmonic missing); thud = a low body knock driven by the hammer force, thudHz its pitch
+struct HamSet { float mix = 0, hard = 0.3f, mass = 0.4f, pos = 0.125f, thud = 0, thudHz = 80; };
+
 struct LaneSet
 {
     ExcSet ex[2];
-    GrainSet gr[2];                                          // EXCITER 1 / 2 GRAIN
+    GrainSet gr[2];
+    HamSet ham;                                          // EXCITER 1 / 2 GRAIN
     AmpSet amp;
     FltSet flt[3];                                           // exciter 1, exciter 2, output
     bool hq = true;                                          // QUALITY: the filter models (desktop) or CLEAN everywhere
@@ -529,6 +538,8 @@ struct LaneSet
     float inCut = 6000, resTune = 0, fb = 0.95f, fbTrack = 1, fbCut = 7000, drive = 0.2f, hiss = 0.1f, relDamp = 0.3f, mix = 0.9f;
     int pol = 0, stages = 1024, bbdChip = 0, lfoShape = 0;
     float bbdComp = 0.0f, bbdBleed = 0.0f;
+    float stiff = 0.0f, bright = 0.0f;   // BRIGHTNESS 0..1: in-loop treble give-back (a shelf against the BBD filters' loss)
+                                         // STIFFNESS 0..1: in-loop allpass dispersion (piano-like stretched partials)
     float lfoRate = 4.5f, lfoPitch = 0, lfoFbCut = 0, envPitch = 0;
     int lfo2Shape = 1, lfoMode[2] = { 0, 0 };                // mode: 0 free (per card), 1 retrig (on each note), 2 sync
     float lfo2Rate = 0.3f;
@@ -650,6 +661,161 @@ struct Granulator
     void noteOn() { gW_ = 0; gCap_ = 0; gFull_ = false; gStarted_ = false; gCapSum_ = 0.0; gCapPow_ = gPx_ = gPy_ = 0.0f; gAgc_ = 1.0f; gScan_ = 0.0; gNext_ = 0.0; gFade_ = 1.0f; for (auto& g : gv_) g.left = 0; }
 };
 
+// STIFFNESS (2026-12-13): the in-loop allpass coefficient per resonator note and knob position, so the partials stretch
+// like a piano's: inharmonicity B (f_n = n f0 sqrt(1 + B n^2)) = kStiffMax s^2 x Bpiano(note), i.e. 50 % = a piano
+// (Eugene's reference recording: B ~8e-5 at C2, 1e-4 C3, 2.3e-4 C4, 1e-3 C5, 2e-3 C6), 100 % = 4x (bells / metal).
+// Built once per sample rate (shared, never freed) by solving the loop's phase for partials 1..8 and bisecting the
+// coefficient; the runtime only interpolates.
+struct StiffTable
+{
+    static constexpr int kSteps = 16, kN = 4;                    // knob grid, allpass sections
+    static constexpr double kStiffMax = 4.0;
+    double fs = 0.0;
+    float a[128][kSteps + 1] = {};
+    static double bPiano(double note) { return std::pow(10.0, -4.1 + 1.4 * std::clamp((note - 36.0) / 48.0, 0.0, 1.25)); }
+    // the loop's B for coefficient a at f0: total phase w D0 + kN phi(w) = 2 pi n, D0 chosen so n = 1 lands on f0
+    static double bOf(double a, double f0, double fs)
+    {
+        auto phi = [a](double w) { const std::complex<double> z = std::exp(std::complex<double>(0.0, -w)); return -std::arg((a + z) / (1.0 + a * z)); };
+        const double w0 = 2.0 * M_PI * f0 / fs, D0 = (2.0 * M_PI - kN * phi(w0)) / w0;
+        if (D0 <= 0.0) return 1.0;
+        double sx = 0, sy = 0, sxx = 0, sxy = 0; int cnt = 0;
+        for (int n = 2; n <= 8; ++n)
+        {
+            double lo = 0.0, hi = M_PI;
+            if (hi * D0 + kN * phi(hi - 1e-9) < 2.0 * M_PI * n) break;
+            for (int it = 0; it < 40; ++it) { const double m = 0.5 * (lo + hi); (m * D0 + kN * phi(m) < 2.0 * M_PI * n ? lo : hi) = m; }
+            const double r = 0.5 * (lo + hi) / (n * w0), y = r * r - 1.0, x = (double)n * n;
+            sx += x; sy += y; sxx += x * x; sxy += x * y; ++cnt;
+        }
+        if (cnt < 2) return 0.0;
+        return (cnt * sxy - sx * sy) / (cnt * sxx - sx * sx);
+    }
+    void build(double rate)
+    {
+        fs = rate;
+        for (int note = 0; note < 128; ++note)
+        {
+            const double f0 = 440.0 * std::pow(2.0, (note - 69) / 12.0);
+            for (int k = 0; k <= kSteps; ++k)
+            {
+                const double sk = (double)k / kSteps, want = kStiffMax * sk * sk * bPiano(note);
+                if (k == 0) { a[note][k] = 0.0f; continue; }
+                double lo = -0.995, hi = 0.0;                         // more negative = more stretch
+                if (bOf(lo, f0, fs) < want) { a[note][k] = (float)lo; continue; }
+                for (int it = 0; it < 30; ++it) { const double m = 0.5 * (lo + hi); (bOf(m, f0, fs) < want ? hi : lo) = m; }
+                a[note][k] = (float)(0.5 * (lo + hi));
+            }
+        }
+    }
+    static const StiffTable& get(double rate)
+    {
+        static std::mutex mx;
+        static std::vector<std::unique_ptr<StiffTable>> cache;
+        std::lock_guard<std::mutex> l(mx);
+        for (auto& t : cache) if (t->fs == rate) return *t;
+        cache.push_back(std::make_unique<StiffTable>());
+        cache.back()->build(rate);
+        return *cache.back();
+    }
+    double coef(double note, double s) const
+    {
+        const double n = std::clamp(note, 0.0, 127.0), k = std::clamp(s, 0.0, 1.0) * kSteps;
+        const int n0 = std::min((int)n, 126), k0 = std::min((int)k, kSteps - 1);
+        const double fn = n - n0, fk = k - k0;
+        const double a0 = a[n0][k0] + fk * (a[n0][k0 + 1] - a[n0][k0]), a1 = a[n0 + 1][k0] + fk * (a[n0 + 1][k0 + 1] - a[n0 + 1][k0]);
+        return a0 + fn * (a1 - a0);
+    }
+};
+
+// The hammer (see HamSet). Units per sample: the hammer's velocity v0 = velocity / 127 x 0.01, its contact time at
+// unit mass tcH (hardness: felt 3 ms .. steel 0.08 ms) x sqrt(mass); force F = K cRef (c / cRef)^p (felt p 4 ..
+// steel 1.4: a felt hammer hit harder is stiffer = shorter contact = brighter). The string at the contact point moves
+// with the loop's returning wave plus F / 2Z (and, from the strike position, the reflection off the near end
+// arriving pos x period later, inverted): it pushes the hammer away, so contact time and bounces come from the string.
+class Hammer
+{
+public:
+    void prepare(double sr) { sr_ = sr; std::fill(std::begin(ring_), std::end(ring_), 0.0f); w_ = 0; }
+    void start(const HamSet& h, int vel)
+    {
+        const double tcH = 0.003 * std::pow(0.08 / 3.0, (double)h.hard) * sr_;          // samples, unit mass
+        m_ = std::pow(20.0, 2.0 * (double)h.mass - 1.0);                                   // 0.05 .. 20
+        p_ = 4.0 - 2.6 * (double)h.hard;                                                // felt 4 (stiffens hard when squeezed) .. steel 1.4
+        K_ = std::pow(M_PI / tcH, 2.0);                                                    // (unit mass)
+        cRef_ = 0.01 * tcH / M_PI;
+        Z_ = 0.6 * m_ * M_PI / (tcH * std::sqrt(m_));                                      // ~ the hammer's own impedance
+        v_ = 0.01 * std::pow((double)vel / 127.0, 1.5);                                   // (a key's velocity curve)
+        x_ = 0.0; xs_ = 0.0; t_ = 0; on_ = true;
+        const double tc = tcH * std::sqrt(m_);
+        life_ = (int)(tc * 8.0 + 0.06 * sr_);
+        // the THUD (v2, Eugene: "pitched noise, a complex sound", heard as one with the strike): noise shaped by the
+        // hammer's force (and a short tail: 12 .. 45 ms with mass) through four body modes at thudHz x 1, 1.47, 2.09,
+        // 2.83 (soundboard-like, inharmonic), Q 6
+        static constexpr double kModes[4] = { 1.0, 1.47, 2.09, 2.83 }, kModeG[4] = { 1.0, 0.7, 0.5, 0.35 };
+        for (int i = 0; i < 4; ++i)
+        {
+            const double f = std::min(std::clamp((double)h.thudHz, 20.0, 1000.0) * kModes[i], 0.45 * sr_);
+            const double w = 2.0 * M_PI * f / sr_, bw = w / 6.0, r = std::exp(-0.5 * bw);
+            mA1_[i] = (float)(2.0 * r * std::cos(w)); mA2_[i] = (float)(-r * r); mG_[i] = (float)((1.0 - r) * kModeG[i]);
+            m1_[i] = m2_[i] = 0.0f;
+        }
+        thEnvK_ = (float)std::exp(-1.0 / ((0.012 + 0.033 * (double)h.mass) * sr_));
+        thEnv_ = 0.0f; fPk_ = (float)std::max(1e-9, K_ * cRef_);
+    }
+    // one sample: yRet = the loop's returning wave (audio units); returns the wave injected into the loop (audio units)
+    float tick(float yRet, double posDelay)
+    {
+        if (!on_) { push(0.0f); return 0.0f; }
+        const double c = x_ - xs_;
+        const double F = c > 0.0 ? K_ * cRef_ * std::pow(c / cRef_, p_) : 0.0;
+        const double u = F / (2.0 * Z_);                                                   // velocity wave into the string
+        const double refl = read(posDelay);                                                 // its reflection off the near end
+        const double vs = (double)yRet / kG + u - refl;
+        v_ -= F / m_; x_ += v_; xs_ += vs;
+        push((float)u);
+        force_ = (float)F;
+        if (++t_ > life_) on_ = false;
+        return (float)((u - refl) * kG);
+    }
+    float thud(float amount)
+    {
+        // envelope: follows the force (instant attack: the knock starts with the contact), then the tail
+        const float fN = force_ / fPk_;
+        thEnv_ = std::max(fN, thEnv_ * thEnvK_);
+        rng_ ^= rng_ << 13; rng_ ^= rng_ >> 17; rng_ ^= rng_ << 5;
+        const float n = ((float)(rng_ >> 8) * (1.0f / 8388608.0f) - 1.0f) * std::min(thEnv_, 1.0f) * amount;
+        float y = 0.0f;
+        for (int i = 0; i < 4; ++i)
+        {
+            const float m = mA1_[i] * m1_[i] + mA2_[i] * m2_[i] + mG_[i] * n;
+            m2_[i] = m1_[i]; m1_[i] = m; y += m;
+        }
+        force_ = 0.0f;
+        return y * 0.2f;
+    }
+    bool on() const { return on_ || thEnv_ > 1e-5f; }
+    void clear() { on_ = false; thEnv_ = 0.0f; for (int i = 0; i < 4; ++i) m1_[i] = m2_[i] = 0.0f; std::fill(std::begin(ring_), std::end(ring_), 0.0f); }
+private:
+    static constexpr double kG = 100.0;                                                    // (x2: Eugene found it very quiet)                                                     // velocity wave -> audio units
+    void push(float v) { ring_[w_] = v; w_ = (w_ + 1) & (kRing - 1); }
+    double read(double d) const
+    {
+        if (d < 1.0) return 0.0;
+        d = std::min(d, (double)kRing - 2.0);
+        const double rp = (double)w_ - d; const int i0 = (int)std::floor(rp); const double fr = rp - i0;
+        const float a = ring_[i0 & (kRing - 1)], b = ring_[(i0 + 1) & (kRing - 1)];
+        return a + fr * (b - a);
+    }
+    static constexpr int kRing = 8192;
+    float ring_[kRing] = {};
+    int w_ = 0, t_ = 0, life_ = 0;
+    double sr_ = 48000.0, m_ = 1.0, p_ = 2.0, K_ = 1.0, cRef_ = 1.0, Z_ = 1.0, v_ = 0.0, x_ = 0.0, xs_ = 0.0;
+    bool on_ = false;
+    float force_ = 0.0f, fPk_ = 1.0f, thEnv_ = 0.0f, thEnvK_ = 0.0f, mA1_[4] = {}, mA2_[4] = {}, mG_[4] = {}, m1_[4] = {}, m2_[4] = {};
+    uint32_t rng_ = 0x6D2B79F5u;
+};
+
 // ---- one voice card ------------------------------------------------------------------------------------------------
 class Voice
 {
@@ -685,6 +851,8 @@ public:
         bbd_.prepare(sr, stagesNow_, bbd::kJ60In, bbd::kJ60Out, 4096);     // (v1.0: up to 4096 stages per resonator)
         comp_.prepare(sr);
         dc_.prepare(sr, 10.0f);
+        stiffTab_ = &StiffTable::get(sr);
+        ham_.prepare(sr);
         hpR_ = (float)(1.0 - 2.0 * M_PI * 0.5 / sr);   // in-loop DC block: 0.5 Hz (3 Hz left low fundamentals ~10 ct sharp of their overtones)
         // tolerances: a fixed draw per card (as -1..1, scaled by ANALOG when used)
         mpc::dsp::Xorshift32 r(0xC0FFEEu + 7919u * (uint32_t)card);
@@ -696,7 +864,7 @@ public:
     }
     void reset()
     {
-        bbd_.clear(); comp_.reset(); inLp_.reset(); heatBp_.reset(); eqFb_.reset(); dc_.reset();
+        bbd_.clear(); comp_.reset(); inLp_.reset(); heatBp_.reset(); eqFb_.reset(); dc_.reset(); for (int i = 0; i < kApN; ++i) apX_[i] = apY_[i] = 0.0f; shelf_.reset(); shF0_ = -1.0; ham_.clear(); hamY_ = 0.0f;
         for (auto& f : flt_) f.reset();
         for (int k = 0; k < 2; ++k) { env_[k].reset(); osc_[k].reset(); nHold_[k] = 0; nPh_[k] = 0; }
         ampEnv_.reset();
@@ -794,6 +962,7 @@ public:
         }
         velGain_[0] = 1.0f - s.ex[0].vel + s.ex[0].vel * (float)vel / 127.0f;
         velGain_[1] = 1.0f - s.ex[1].vel + s.ex[1].vel * (float)vel / 127.0f;
+        if (s.ham.mix > 0.0f) ham_.start(s.ham, vel);                 // HAMMER: struck at note on
         ampVel_ = 1.0f - s.amp.vel + s.amp.vel * (float)vel / 127.0f;
         if (pitchNow_ < 0.0f || !active_ || s.glideMs <= 0.5f) pitchNow_ = target_;    // glide only from a sounding pitch
         if (!active_)
@@ -1074,12 +1243,83 @@ private:
         fbG_ = g / (1.0f + g);
 
         const double period = (s.pol == 1 ? 0.5 : 1.0) / f0;
+        hamPos_ = (double)s.ham.pos * sr_ / f0;                           // HAMMER: the near-end reflection's delay
         const double w = 2.0 * M_PI * f0 / sr_;
         const std::complex<double> z = std::exp(std::complex<double>(0.0, -w));
         const double al = 1.0 - fbG_;
         const std::complex<double> hLp = (1.0 - al) / (1.0 - al * z);
         const std::complex<double> hHp = (1.0 - z) / (1.0 - (double)hpR_ * z);
-        const double rest = bbd_.filterPhaseDelay(f0) - std::arg(hLp) / (2.0 * M_PI * f0) + 1.0 / sr_;
+        // STIFFNESS: kApN first-order allpasses (coefficient apA_ < 0) in the loop: low partials see more delay than high
+        // ones, so the upper partials run sharp (a stiff string). Their delay at f0 is taken out of the chain; at most
+        // half the period goes to them (high notes get less)
+        apOn_ = s.stiff > 0.0f;
+        double apDelay = 0.0;
+        if (apOn_)
+        {
+            double a = stiffTab_->coef(std::log2(f0 / 440.0) * 12.0 + 69.0, s.stiff);
+            // samples per section at DC ((1-a)/(1+a)): at most 35 % of the period, and only what the chain can give up (its
+            // 4-sample floor and the other filters' delay: a note near the top of the range has no room)
+            const double rest0 = bbd_.filterPhaseDelay(f0) - std::arg(hLp) / (2.0 * M_PI * f0) + 1.0 / sr_;
+            const double room = (period - rest0) * sr_ - 6.0;
+            const double maxT = std::min(0.35 * period * sr_, 0.8 * room) / kApN;
+            if ((1.0 - a) / (1.0 + a) > maxT) a = (1.0 - maxT) / (1.0 + maxT);
+            if (a > -0.02) apOn_ = false;                                 // (no room on a very short loop: off, not a pure delay)
+            else
+            {
+                apA_ = (float)a;
+                const std::complex<double> hAp = (a + z) / (1.0 + a * z);
+                apDelay = -kApN * std::arg(hAp) / w / sr_;
+            }
+        }
+        // BRIGHTNESS: a high shelf in the loop giving back part of the treble the BBD filters / FB CUT take on every pass
+        // (a C5 passes ~500 times a second: its overtones were -40..-80 dB after 0.1 s). The shelf (corner 2.5 f0) gets
+        // s.bright of the loss at 4 f0 (max 18 dB), then is scaled down until no frequency up to 12 f0 gets back more
+        // than it lost relative to f0 (loop gain never above the fundamental's: no runaway partial). Recomputed only
+        // when f0 / the knob / FB CUT move.
+        shOn_ = s.bright > 0.0f;
+        double shDelay = 0.0;
+        if (shOn_)
+        {
+            if (std::fabs(f0 - shF0_) > 0.002 * f0 || s.bright != shB_ || fbG_ != shG_)
+            {
+                shF0_ = f0; shB_ = s.bright; shG_ = fbG_;
+                auto loss = [&](double f) {
+                    const std::complex<double> zz = std::exp(std::complex<double>(0.0, -2.0 * M_PI * f / sr_));
+                    return bbd_.filterGain(f) * std::abs((1.0 - al) / (1.0 - al * zz));
+                };
+                auto shMag = [&](const mpc::dsp::BiquadCoeffs& c, double f) {
+                    const std::complex<double> z1 = std::exp(std::complex<double>(0.0, -2.0 * M_PI * f / sr_)), z2 = z1 * z1;
+                    return std::abs(((double)c.b0 + (double)c.b1 * z1 + (double)c.b2 * z2) / (1.0 + (double)c.a1 * z1 + (double)c.a2 * z2));
+                };
+                const double fTop = std::min(4.0 * f0, 0.4 * sr_);
+                const double l0 = loss(f0);
+                double db = std::min(18.0, (double)s.bright * 20.0 * std::log10(l0 / std::max(1e-6, loss(fTop))));
+                const float fc = (float)std::min(2.5 * f0, 0.4 * sr_);
+                mpc::dsp::BiquadCoeffs c = mpc::dsp::BiquadCoeffs::highShelf(sr_, fc, 0.6f, (float)db);
+                for (int it = 0; it < 4 && db > 0.05; ++it)
+                {
+                    double worst = 0.0;                              // dB a frequency would gain over f0's loop gain
+                    for (int k = 1; k <= 24; ++k)
+                    {
+                        const double f = f0 * (1.0 + 11.0 * k / 24.0);
+                        if (f > 0.45 * sr_) break;
+                        worst = std::max(worst, 20.0 * std::log10(shMag(c, f) * loss(f) / (shMag(c, f0) * l0)));
+                    }
+                    if (worst <= 0.01) break;
+                    db = std::max(0.0, db - worst - 0.1);
+                    c = mpc::dsp::BiquadCoeffs::highShelf(sr_, fc, 0.6f, (float)db);
+                }
+                // normalise the shelf to unity at f0 (the fundamental's loop gain stays FB / FB TRACK's business)
+                const double g0 = shMag(c, f0);
+                c.b0 = (float)(c.b0 / g0); c.b1 = (float)(c.b1 / g0); c.b2 = (float)(c.b2 / g0);
+                shC_ = c; shDb_ = db;
+                shelf_.setCoeffs(c);
+            }
+            const std::complex<double> z2 = z * z;
+            const std::complex<double> hSh = ((double)shC_.b0 + (double)shC_.b1 * z + (double)shC_.b2 * z2) / (1.0 + (double)shC_.a1 * z + (double)shC_.a2 * z2);
+            shDelay = -std::arg(hSh) / w / sr_;
+        }
+        const double rest = bbd_.filterPhaseDelay(f0) - std::arg(hLp) / (2.0 * M_PI * f0) + 1.0 / sr_ + apDelay + shDelay;
         const double chain = std::max(period - rest, 4.0 / sr_);
         bool jump = clockNow_ <= 0.0;
         // the clock bounds the cost: past maxClk the chain halves; when a doubled chain would run below 80 % of it
@@ -1176,9 +1416,20 @@ private:
             src *= envLevel_[k] * velGain_[k];
             if (flt_[k].on()) src = flt_[k].process(src);
             if (s.gr[k].mix > 0.0f) src = gran_[k].run(s.gr[k], src, !env_[k].silent(), gate_, sr_);
-            const float contrib = w * src * e.level;
+            float contrib = w * src * e.level;
+            if (k == 0 && s.ham.mix > 0.0f) contrib *= 1.0f - s.ham.mix;   // (HAMMER replaces exciter 1's oscillator by its mix)
             mPk_[k] = std::max(mPk_[k], std::fabs(contrib));
             exc += contrib;
+        }
+        // HAMMER: its wave into the loop (it hears the loop's last returning sample), scaled like exciter 1
+        float thud = 0.0f;
+        hamDirect_ = 0.0f;
+        if (s.ham.mix > 0.0f)
+        {
+            const float w0 = std::min(1.0f, 2.0f - 2.0f * s.blend);
+            hamDirect_ = s.ham.mix * w0 * s.ex[0].level * ham_.tick(hamY_, hamPos_);
+            exc += hamDirect_;
+            if (s.ham.thud > 0.0f) { thud = ham_.thud(s.ham.thud * s.ham.mix); exc += 0.5f * thud; }   // (it drives the string too)
         }
         // HEAT: mid-band analog-style saturation (around COLOR): the band pushed up and bent (a little asymmetric:
         // even harmonics), the rest untouched
@@ -1201,12 +1452,20 @@ private:
         float bbdIn = x + fbOut_ + hiss;
         if (s.bbdComp > 0.0f) bbdIn = comp_.compress(bbdIn, s.bbdComp);
         float y = bbd_.tick(bbdIn, clockNow_);
+        hamY_ = y;
         if (s.bbdComp > 0.0f) y = comp_.expand(y, s.bbdComp);
         const float bleed = s.bbdBleed > 0.0f ? bbd_.clockBleed(clockNow_, s.bbdBleed, actGate) : 0.0f;
         fbLp_ += fbG_ * (y - fbLp_);
         const float hp = fbLp_ - hpX_ + hpR_ * hpY_;
         hpX_ = fbLp_; hpY_ = hp;
-        const float eq = eqFb_.process(hp);
+        float eq = eqFb_.process(hp);
+        if (shOn_) eq = shelf_.process(eq);
+        if (apOn_)
+            for (int i = 0; i < kApN; ++i)
+            {
+                const float yv = apA_ * (eq - apY_[i]) + apX_[i];
+                apX_[i] = eq; apY_[i] = yv; eq = yv;
+            }
         // Per-chip silicon loop saturation (derivative <= 1 everywhere -> strictly feedback-safe):
         //  Juno-60: balanced symmetric; MN3005: warm even-harmonic asymmetry; SAD1024: gritty asymmetric bite; Hi-Fi: extra headroom
         float sat;
@@ -1218,7 +1477,8 @@ private:
             default:               sat = mpc::dsp::fastTanh(eq * drive_) / drive_; break;
         }
         fbOut_ = mpc::dsp::sanitize((s.pol == 1 ? -fbNow_ : fbNow_) * sat);
-        const float out = dc_.process((1.0f - s.mix) * exc + s.mix * (y + bleed));
+        // (HAMMER: the wave it launches reaches the bridge at once - heard with the loop's output, not one loop trip later)
+        const float out = dc_.process((1.0f - s.mix) * exc + s.mix * (y + bleed + hamDirect_)) + thud;
         peak_ = std::max(std::fabs(out), peak_ * kPeak_);
         // OUTPUT FILTER: the finished voice (dry exciter + resonator), with its own envelope
         flt_[2].envStep();
@@ -1261,6 +1521,12 @@ private:
     bool bad_ = false;                      // the output went non-finite: reset at the block's end
     float kGain_ = 0.002f, kGainSlow_ = 0.0005f, kPeak_ = 0.9997f, kDrift_ = 0.004f, kUni_ = 0.05f;   // smoothing coefficients (prepare)
     mpc::dsp::DCBlocker dc_;
+    static constexpr int kApN = StiffTable::kN;
+    const StiffTable* stiffTab_ = nullptr;
+    Hammer ham_; float hamY_ = 0.0f, hamDirect_ = 0.0f; double hamPos_ = 0.0;
+    bool shOn_ = false; double shF0_ = -1.0, shDb_ = 0.0; float shB_ = -1.0f, shG_ = -1.0f;
+    mpc::dsp::BiquadCoeffs shC_; mpc::dsp::Biquad shelf_;
+    bool apOn_ = false; float apA_ = 0.0f, apX_[kApN] = {}, apY_[kApN] = {};
     mpc::dsp::Biquad eqFb_;
     mpc::dsp::Xorshift32 rng_{ 0x5EEDu };
     bbd::Line bbd_;

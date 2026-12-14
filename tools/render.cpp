@@ -64,12 +64,18 @@ struct Host
     {
         const int B = 128;
         std::vector<float> bl(B), br(B), z(B, 0.0f);
+        // EXTWAV=<raw float32 mono file at the render rate>: fed into the audio input from frame 0 (the sample-exciter test)
+        static std::vector<float> ext;
+        if (const char* f = std::getenv("EXTWAV"); f && ext.empty())
+            if (FILE* fp = std::fopen(f, "rb")) { float v; while (std::fread(&v, 4, 1, fp) == 1) ext.push_back(v); std::fclose(fp); }
+        std::vector<float> xin(B, 0.0f);
         for (int done = 0; done < frames; done += B)
         {
             const int n = std::min(B, frames - done);
             std::fill(bl.begin(), bl.end(), 0.0f); std::fill(br.begin(), br.end(), 0.0f);
             float* outs[2] = { bl.data(), br.data() };
-            const float* ins[2] = { z.data(), z.data() };
+            for (int i = 0; i < n; ++i) xin[(size_t)i] = (size_t)(done + i) < ext.size() ? ext[(size_t)(done + i)] : 0.0f;
+            const float* ins[2] = { ext.empty() ? z.data() : xin.data(), ext.empty() ? z.data() : xin.data() };
             mpc::ProcessContext c;
             c.inputs = ins; c.numInputs = 2; c.outputs = outs; c.numOutputs = 2; c.numFrames = n; c.sampleRate = sr;
             std::vector<mpc::MidiEvent> m;
@@ -692,10 +698,12 @@ int main(int argc, char** argv)
         return 0;
     }
     if (cmd == "chord" && argc >= 5)
-    {   // chord <program> <out.wav> <notes...>: held 4 s (HOLD=s) together, then 2 s release
-        Host h; h.e.setProgram(findProgram(h.e, argv[2])); h.e.reset();
+    {   // chord <program> <out.wav> <notes...>: held 4 s (HOLD=s, VEL=velocity) together, then 2 s release
+        Host h(std::getenv("SR") ? std::atof(std::getenv("SR")) : 48000.0);   // SR=sample rate (default 48000)
+        h.e.setProgram(findProgram(h.e, argv[2])); h.e.reset();
         std::vector<mpc::MidiEvent> on, off;
-        for (int k = 4; k < argc; ++k) { on.push_back(mpc::MidiEvent::noteOn(0, std::atoi(argv[k]), 100, 0)); off.push_back(mpc::MidiEvent::noteOff(0, std::atoi(argv[k]), 0)); }
+        const int vel = std::getenv("VEL") ? std::atoi(std::getenv("VEL")) : 100;   // VEL=1..127 (default 100)
+        for (int k = 4; k < argc; ++k) { on.push_back(mpc::MidiEvent::noteOn(0, std::atoi(argv[k]), vel, 0)); off.push_back(mpc::MidiEvent::noteOff(0, std::atoi(argv[k]), 0)); }
         std::vector<float> L, R;
         const double hold = std::getenv("HOLD") ? std::atof(std::getenv("HOLD")) : 4.0;   // HOLD=seconds (default 4)
         h.run(L, R, (int)(hold * h.sr), on); h.run(L, R, (int)(2 * h.sr), off);
@@ -1941,6 +1949,7 @@ int main(int argc, char** argv)
                 for (int l = 0; l < 2; ++l)
                 {
                     Host h; h.e.setProgram(0); h.e.reset();
+                    for (int k = 0; k < E::kLaneParams; ++k) h.e.set(E::laneIndex(1, k), h.e.get(E::laneIndex(0, k)));   // (both lanes the same patch, whatever preset 0 is)
                     h.e.set(E::kMode, 1.0f); h.e.set(E::kSplit, 48.0f); h.e.set(E::kSplitFade, 12.0f);
                     h.e.set(E::laneIndex(l, E::kVoices), 8.0f);
                     h.e.set(E::laneIndex(1 - l, E::kVoices), 0.0f);          // hear one lane (the fade is per lane)
@@ -2313,6 +2322,7 @@ int main(int argc, char** argv)
                 Host h(sr);
                 h.e.setProgram(findProgram(h.e, "Hollow Reed")); h.e.reset();
                 h.e.set(E::kMaster, 0.0f); // Reference gain for the absolute self-oscillation and decay thresholds.
+                h.e.set(E::kExcLevel, 70.0f); h.e.set(E::kLevel, -6.0f);   // (the reference the thresholds were set at: the preset's own balancing may move)
                 if (fb >= 0.0f)      h.e.set(E::kFeedback, fb);
                 if (fbCut >= 0.0f)   h.e.set(E::kFbCut, fbCut);
                 if (relDamp >= 0.0f) h.e.set(E::kRelDamp, relDamp);

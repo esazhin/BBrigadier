@@ -1,4 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = String Section
 # STRING SECTION (matched 2026-12-10 to VSCO 2 CE cello / violin sections, sustain + vibrato, CC0). Bowed: each lane's
 # saw is played DRY at 70 % (Dry/Wet 30 %; the loop adds the body and the BBD warble), attack 300 / 400 ms up to a
@@ -23,7 +24,7 @@ detune = 12
 analog = 60
 spread = 70
 sendch = 35
-level = -17
+level = -20.41
 mix = 30
 ofmode = 100
 ofcut = 120
@@ -45,7 +46,7 @@ b_stages = 5
 b_hiss = 3
 b_rdamp = 20
 b_fbcut = 10000
-b_level = -19
+b_level = -22.41
 b_lrate = 4.7
 b_lpitch = 9
 b_detune = 15
@@ -65,5 +66,7 @@ rvon = 1
 rveng = 2
 rvsize = 4
 rvamt = 25
-master = -1.3
-master_hq = -1.8
+master = 0
+master_hq = -0.5
+exlvl = 100
+b_exlvl = 100

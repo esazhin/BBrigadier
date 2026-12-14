@@ -1,4 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = Tide Is Coming
 exnoise = 70
 eatt = 57.3999901
@@ -28,4 +29,6 @@ camotion = 0.152655378
 cacolour = 15.0000019
 catoch = 25.4545441
 catodl = 30.9090919
-master = -10.1
+master = 0
+exlvl = 100
+level = -17.59

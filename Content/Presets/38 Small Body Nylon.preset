@@ -1,0 +1,55 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
+name = Small Body Nylon
+# Eugene 2026-12-13: a nylon acoustic guitar with a small body (born as piano prototype v2: hammer pulse + commuted
+# soundboard knock). Voiced with resonator STIFFNESS 50 % / BRIGHTNESS 80 % (stiff / bright below: ignored until those params exist)
+exshape = 1
+exnoise = 0
+eatt = 0.03
+edec = 1.5
+erel = 2
+evel = 100
+exlvl = 100
+f1cut = 500
+f1vel = 40
+f1key = 60
+m1src = 5
+m1dst = 112
+m1dep = 70
+x2on = 1
+x2noise = 100
+x2att = 0.03
+x2dec = 90
+x2sus = 0
+x2rel = 60
+x2vel = 100
+x2lvl = 100
+f2cut = 180
+f2env = 20
+m3src = 5
+m3dst = 127
+m3dep = 70
+f2att = 0.03
+f2dec = 30
+f2sus = 0
+f2vel = 30
+f2key = 40
+m2src = 6
+m2dst = 40
+m2dep = -40
+incut = 20000
+fbcut = 20000
+drive = 0
+hiss = 0
+stages = 6
+bbdchip = 3
+fb = 91
+fbtrack = 55
+mix = 85
+rdamp = 65
+analog = 10
+voices = 16
+level = -1.887
+stiff = 50
+bright = 80
+master = 0   # (2026-12-13: level-matched to the other plucks, Eugene: it was quieter)

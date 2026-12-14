@@ -1,4 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = BBD MN Pad
 exnoise = 70
 eatt = 57.3999901
@@ -30,4 +31,6 @@ bbdchip = 1
 rvon = 1
 rvsize = 4
 rvtone = 20.454546
-master = -13.7
+master = 0
+exlvl = 100
+level = -21.23

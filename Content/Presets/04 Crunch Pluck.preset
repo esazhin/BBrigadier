@@ -1,4 +1,5 @@
 # BBrigadier preset migrated from MorningDAW
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = Crunchy Pluck
 exnoise = 100
 eatt = 0.160000011
@@ -13,7 +14,7 @@ hiss = 40
 rdamp = 20.0000019
 fbcut = 6670.82422
 drive = 60.0000038
-level = 4.70000076
+level = -9.087
 lrate = 4.50000048
 l2rate = 0.299999982
 f1att = 0.320000052
@@ -53,7 +54,7 @@ b_grsize = 60.0000038
 b_grdens = 30.0000019
 b_gr2size = 60.0000038
 b_gr2dens = 30.0000019
-master = -9.2
+master = 0
 dltime = 375.000031
 dllow = 79.9999924
 quality = 1
@@ -61,3 +62,4 @@ dlduckrel = 399.999969
 dlslap = 89.9999924
 casize = 24.4950027
 carate = 7.07109928
+exlvl = 100

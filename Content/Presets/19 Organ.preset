@@ -1,4 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 # PIPE ORGAN (Eugene: use the WAVE functions for the pipes' timbres). Lane A = principal 8' + octave 4': a sine with
 # WARP (even harmonics) + FOLD (odd ones) -> h2 -6, h3 0, h4 -1, h5 -9 dB (a bright diapason / plenum); exciter 2 the
 # 4' rank. Lane B = a 16' stopped flute (bourdon): plain sine into the loop, odd harmonics only (h3 -22 dB).
@@ -19,7 +20,7 @@ x2att = 4
 x2sus = 100
 x2rel = 8
 x2vel = 0
-x2lvl = 55
+x2lvl = 78.57
 incut = 16000
 fb = 60
 fbtrack = 100
@@ -31,7 +32,7 @@ drive = 0
 mix = 50
 analog = 15
 spread = 30
-level = -19
+level = -30.07
 b_voices = 8
 b_exshape = 0
 b_extune = -12
@@ -51,9 +52,11 @@ b_drive = 0
 b_mix = 50
 b_analog = 15
 b_spread = 30
-b_level = -23
+b_level = -34.07
 rvon = 1
 rvsize = 4
 rvdecay = 60
 rvamt = 25
-master = -9.2
+master = 0
+exlvl = 100
+b_exlvl = 100

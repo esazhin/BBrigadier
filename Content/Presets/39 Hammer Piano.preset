@@ -1,0 +1,32 @@
+# BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 HAMMER first take (a BBD piano, not a Steinway): felt/wood hammer at 1/8, Stiffness 50 % (a piano's stretch),
+# Brightness 80 %, Hi-Fi chip at 4096 stages, Key -> Level. Measured against Eugene's piano recording: 20 dB soft..hard,
+# hard hits ~1.6-1.9 kHz centroid (piano ~2 kHz); soft hits still brighter than a piano's.
+name = Hammer Piano
+exlvl = 100
+evel = 0
+hammix = 100
+hamhard = 50
+hammass = 40
+hampos = 12.5
+stiff = 50
+bright = 80
+m2src = 6
+m2dst = 40
+m2dep = -40
+incut = 20000
+fbcut = 20000
+drive = 0
+hiss = 0
+stages = 6
+bbdchip = 3
+fb = 91
+fbtrack = 55
+mix = 100
+rdamp = 65
+analog = 10
+voices = 16
+level = -1.031
+hamthud = 40
+hamthz = 110
+master = 0   # (2026-12-13: level-matched to the other plucks, Eugene: it was quieter)

@@ -1,9 +1,10 @@
 # BBrigadier | 36 | Grand BBDiano
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = Grand BBDiano
 
 # Keyboard and room
 mode = 0
-master = -11.9
+master = 0
 chon = 1
 chrate = 0.24
 chdepth = 6
@@ -28,7 +29,7 @@ extune = 0
 exfine = 8
 exnoise = 7
 nrate = 19500
-exlvl = 96
+exlvl = 100
 eatt = 0.25
 edec = 1700
 esus = 0
@@ -46,7 +47,7 @@ x2shape = 1.5
 x2tune = 12
 x2fine = 12
 x2noise = 65
-x2lvl = 50
+x2lvl = 52.08
 x2att = 1.2
 x2dec = 27
 x2sus = 0
@@ -72,7 +73,7 @@ hiss = 0
 mix = 29
 analog = 5
 spread = 12
-level = -8
+level = -20.22
 aamt = 100
 aatt = 0.15
 adec = 1900
@@ -163,7 +164,7 @@ b_adec = 2300
 b_asus = 0
 b_arel = 250
 b_avel = 65
-b_level = -10
+b_level = -21.87
 b_voices = 16
 b_steal = 1
 b_sendch = 8

@@ -1,9 +1,10 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = A0 Persuader
 exshape = 2.13499999
 exnoise = 70
 nrate = 8010.89844
-exlvl = 82
+exlvl = 100
 edly = 0.5
 edec = 1063.40015
 esus = 34
@@ -23,4 +24,5 @@ tsag = 22
 rvon = 1
 rvsize = 6
 rvamt = 49.0909119
-master = -17.6
+master = 0
+level = -28.5

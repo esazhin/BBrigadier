@@ -1,7 +1,10 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = Clock Chirp
 exnoise = 40
 edec = 120
 fb = 78.9181442
 epitch = 12
-master = 5.2
+master = 0
+exlvl = 100
+level = -2.903

@@ -1,4 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = Split Bass / Reed
 exshape = 3
 edec = 300
@@ -8,22 +9,24 @@ stages = 2
 hiss = 20
 fbcut = 2500
 drive = 70
-level = -3
+level = -18.09
 voices = 1
 glide = 40
 legato = 1
 b_exshape = 3
-b_exlvl = 52.5
+b_exlvl = 100
 b_esus = 40
 b_erel = 400
 b_x2on = 1
 b_x2noise = 100
 b_x2nrate = 4000
-b_x2lvl = 17.5
+b_x2lvl = 33.33
 b_x2dec = 30
 b_fb = 81.742569
 b_pol = 1
 b_fbcut = 5000
 b_voices = 8
 mode = 1
-master = -14.7
+master = 0
+exlvl = 100
+b_level = -23.59

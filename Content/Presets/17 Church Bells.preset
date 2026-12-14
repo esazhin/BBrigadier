@@ -39,7 +39,7 @@ drive = 0
 mix = 25
 analog = 30
 spread = 30
-level = -9
+level = -12.97
 # lane B
 b_voices = 8
 b_exshape = 0
@@ -72,10 +72,10 @@ b_drive = 0
 b_mix = 25
 b_analog = 30
 b_spread = 30
-b_level = -11
+b_level = -14.97
 # reverb
 rvon = 1
 rvsize = 5
 rvdecay = 60
 rvamt = 30
-master = -4.0
+master = 0

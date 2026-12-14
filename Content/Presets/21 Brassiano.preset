@@ -1,4 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 # GRAND PIANO (v1.0.0): Concert grand with full rich bass resonance, velocity-expressive felt hammer strike,
 # and dual-lane tri-string unison beating.
 # Lane A = prompt struck-string attack & Hi-Fi 4096-stage BBD body + wooden felt hammer thump (Exc 2) + warm 12AU7 glue.
@@ -41,7 +42,7 @@ rdamp = 84
 fbcut = 12000
 drive = 6
 mix = 64
-level = -2.5
+level = -16.58
 analog = 14
 spread = 58
 voices = 12
@@ -55,7 +56,7 @@ b_voices = 12
 b_exshape = 1.65
 b_exfine = 2
 b_exnoise = 2
-b_exlvl = 95
+b_exlvl = 100
 b_eatt = 0.55
 b_edec = 180
 b_esus = 0
@@ -78,7 +79,7 @@ b_rdamp = 82
 b_fbcut = 7500
 b_drive = 5
 b_mix = 78
-b_level = -5.5
+b_level = -20.02
 b_analog = 16
 b_spread = 58
 # globals (Concert Hall reverb)
@@ -89,5 +90,5 @@ rvdecay = 54
 rvtone = 56
 rvpre = 12
 rvamt = 22
-master = -13.6
-master_hq = -14.4
+master = 0
+master_hq = -0.8

@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cctype>
 #include <string>
 #include <vector>
 #ifdef _WIN32
@@ -72,7 +73,17 @@ inline bool parse(const std::string& path, Entry& out)
     return true;
 }
 
-inline void listFiles(const std::string& dir, std::vector<std::string>& out, int depth = 0)
+// file name ends with ext, case ignored (".wav" also finds ".WAV")
+inline bool hasExt(const std::string& n, const char* ext)
+{
+    const size_t k = std::strlen(ext);
+    if (n.size() <= k) return false;
+    for (size_t i = 0; i < k; ++i)
+        if (std::tolower((unsigned char)n[n.size() - k + i]) != std::tolower((unsigned char)ext[i])) return false;
+    return true;
+}
+
+inline void listFiles(const std::string& dir, std::vector<std::string>& out, int depth = 0, const char* ext = ".preset")
 {
 #ifdef _WIN32
     WIN32_FIND_DATAA fd;
@@ -90,8 +101,8 @@ inline void listFiles(const std::string& dir, std::vector<std::string>& out, int
     for (const auto& [n, isDir] : entries)
     {
         const std::string p = dir + "/" + n;
-        if (isDir) { if (depth < 3) listFiles(p, out, depth + 1); }
-        else if (n.size() > 7 && n.compare(n.size() - 7, 7, ".preset") == 0) out.push_back(p);
+        if (isDir) { if (depth < 3) listFiles(p, out, depth + 1, ext); }
+        else if (hasExt(n, ext)) out.push_back(p);
     }
 #else
     DIR* d = opendir(dir.c_str()); if (!d) return;
@@ -103,8 +114,8 @@ inline void listFiles(const std::string& dir, std::vector<std::string>& out, int
     {
         const std::string p = dir + "/" + n; struct stat st;
         if (stat(p.c_str(), &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) { if (depth < 3) listFiles(p, out, depth + 1); }
-        else if (n.size() > 7 && n.compare(n.size() - 7, 7, ".preset") == 0) out.push_back(p);
+        if (S_ISDIR(st.st_mode)) { if (depth < 3) listFiles(p, out, depth + 1, ext); }
+        else if (hasExt(n, ext)) out.push_back(p);
     }
 #endif
 }
@@ -129,6 +140,28 @@ inline std::string findFolder(const std::string& pluginFolder)
     if (const char* h = std::getenv("HOME")) if (h[0]) tries.push_back(std::string(h) + "/.local/share/BBrigadier/Presets");
 #endif
     for (const std::string& t : tries) { std::vector<std::string> f; listFiles(t, f); if (!f.empty()) return t; }
+    return std::string();
+}
+
+// SAMPLE EXCITER files (.wav): <plugin folder>/Content/Samples (MPC / VST3 Resources), $BBRIGADIER_SAMPLES, beside the
+// preset folder (../Samples: the ~/.local/share symlink resolves to the project's Content/), ~/.local/share/BBrigadier/Samples
+inline std::string findSampleFolder(const std::string& pluginFolder)
+{
+    std::vector<std::string> tries;
+    if (const char* env = std::getenv("BBRIGADIER_SAMPLES")) if (env[0]) tries.push_back(env);
+    if (!pluginFolder.empty())
+    {
+        tries.push_back(pluginFolder + "/Content/Samples");
+        tries.push_back(pluginFolder + "/../Resources/Content/Samples");
+    }
+    const std::string pre = findFolder(pluginFolder);
+    if (!pre.empty()) tries.push_back(pre + "/../Samples");
+#ifdef _WIN32
+    if (const char* ad = std::getenv("APPDATA")) if (ad[0]) tries.push_back(std::string(ad) + "/BBrigadier/Samples");
+#else
+    if (const char* h = std::getenv("HOME")) if (h[0]) tries.push_back(std::string(h) + "/.local/share/BBrigadier/Samples");
+#endif
+    for (const std::string& t : tries) { std::vector<std::string> f; listFiles(t, f, 0, ".wav"); if (!f.empty()) return t; }
     return std::string();
 }
 

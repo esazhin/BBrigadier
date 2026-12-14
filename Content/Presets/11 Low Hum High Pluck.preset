@@ -1,4 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = Low Hum High Pluck
 exnoise = 55.9090004
 exext = 8.18200016
@@ -14,15 +15,18 @@ lrate = 1.11399996
 lpitch = 31.8180008
 epitch = 1.745
 b_exnoise = 44.0909996
-b_exlvl = 27.0451984
+b_exlvl = 62.96
 b_esus = 0.455000013
 b_x2on = 1
 b_x2shape = 2.05900002
 b_x2noise = 56.8180008
-b_x2lvl = 42.9547997
+b_x2lvl = 100
 b_lshape = 1
 b_lpitch = 11.3640003
 b_voices = 8
 b_spread = 100
 b_spmode = 1
-master = -4.8
+master = 0
+exlvl = 100
+level = -12.33
+b_level = -16.57

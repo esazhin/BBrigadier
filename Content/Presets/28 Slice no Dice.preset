@@ -1,4 +1,5 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 # GRAND PIANO SPLIT (v1.0.0): concert grand built as a two-lane SPLIT with a 2-octave (24 st) overlap
 # centred on MIDDLE C. The engine's Split Key is the BOTTOM of the overlap (the crossfade runs upward from
 # it: Lane A full -> Lane B full over split..split+overlap), so the split key sits ONE OCTAVE BELOW middle C
@@ -22,7 +23,7 @@ splitfade = 24
 exshape = 1
 exnoise = 70
 nrate = 7000
-exlvl = 84
+exlvl = 100
 eatt = 1.6
 edec = 58
 esus = 0
@@ -42,7 +43,7 @@ x2shape = 0
 x2tune = 0
 x2noise = 6
 x2nrate = 2500
-x2lvl = 68
+x2lvl = 80.95
 x2att = 2.6
 x2dec = 420
 x2sus = 0
@@ -64,7 +65,7 @@ rdamp = 40
 fbcut = 10000
 drive = 8
 mix = 78
-level = -4.5
+level = -20.18
 analog = 18
 spread = 55
 voices = 12
@@ -82,7 +83,7 @@ senddl = 20
 b_exshape = 2
 b_exnoise = 64
 b_nrate = 14000
-b_exlvl = 80
+b_exlvl = 100
 b_eatt = 0.9
 b_edec = 38
 b_esus = 0
@@ -102,7 +103,7 @@ b_x2shape = 1
 b_x2tune = 0
 b_x2noise = 14
 b_x2nrate = 4000
-b_x2lvl = 58
+b_x2lvl = 72.5
 b_x2att = 2.0
 b_x2dec = 260
 b_x2sus = 0
@@ -124,7 +125,7 @@ b_rdamp = 38
 b_fbcut = 9000
 b_drive = 6
 b_mix = 80
-b_level = -5.5
+b_level = -21.6
 b_analog = 20
 b_spread = 55
 b_voices = 12
@@ -164,5 +165,5 @@ rvdecay = 52
 rvtone = 52
 rvpre = 20
 rvamt = 22
-master = -14.7
-master_hq = -14.2
+master = 0
+master_hq = 0.5

@@ -88,6 +88,8 @@ public:
         kEx1On, kLaneMute,                                             // (v1.0) quick-mute: Exciter 1 valve & per-lane output mute
         kPreTube, kPreDrive, kTubeBass, kTubeMid, kTubeTreble,         // (v1.0) per-lane cascaded tube preamp + Baxandall 3-band EQ
         kAmpTube, kAmpDrive, kTubePres, kTubeSag,                      // (v1.0) per-lane power amp / Edison filament + Presence / Sag
+        kStiff, kBright,                                               // (v1.1) RESONATOR stiffness (dispersion) / brightness (treble give-back)
+        kHamMix, kHamHard, kHamMass, kHamPos, kHamThud, kHamThudHz,    // (v1.1) EXCITER 1 HAMMER (voice.h HamSet)
         kLaneParams
     };
     // filter x (0 exciter 1, 1 exciter 2, 2 output): its parameter i (excite::FltParam), and its MODEL
@@ -264,6 +266,15 @@ public:
     {
         char b[32];
         if (index == kSplit) { out = noteName((int)std::lround(v)); return true; }
+        if (index < 2 * kLaneParams && (index % kLaneParams == kHamHard || index % kLaneParams == kHamMass))
+        {   // HAMMER dials show what the hammer is (Eugene): tip material / weight, then the value
+            static const char* const tip[] = { "Felt", "Felt/Wood", "Wood", "Plastic", "Steel" };
+            static const char* const wt[] = { "Light", "Mallet", "Hammer", "Sledge", "Forge", "Press" };
+            const bool hard = index % kLaneParams == kHamHard;
+            const int z = hard ? std::min(4, (int)(v / 20.0f)) : std::min(5, (int)(v / 16.67f));
+            std::snprintf(b, sizeof b, "%s %d", hard ? tip[z] : wt[z], (int)std::lround(v)); out = b;
+            return true;
+        }
         if (index == kCaV1 || index == kCaV2 || index == kCaV3)
         {   // (the host's value comes back as -0.0 just below the middle: show "0 st", never "-0 st")
             const int st = (int)std::lround(v);
@@ -881,6 +892,15 @@ private:
         P_(floatParam ("ampdrv",  "Amp Drive",   0.0f, 100.0f, 0.0f, "%", 0));
         P_(floatParam ("tpres",   "Presence",    0.0f, 100.0f, 0.0f, "%", 0));
         P_(floatParam ("tsag",    "Sag",         0.0f, 100.0f, 35.0f, "%", 0));
+        // (v1.1, Eugene 2026-12-13: proper layout over v1.0 automation compatibility - states load by id)
+        P_(floatParam ("stiff",   "Stiffness",   0.0f, 100.0f, 0.0f, "%", 0));   // 50 % = a piano's stretch, 100 % = 4x
+        P_(floatParam ("bright",  "Brightness",  0.0f, 100.0f, 0.0f, "%", 0));
+        P_(floatParam ("hammix",  "Hammer",      0.0f, 100.0f, 0.0f, "%", 0));   // 0 = exciter 1 as before, 100 = only the hammer
+        P_(floatParam ("hamhard", "Hardness",    0.0f, 100.0f, 30.0f, "%", 0));  // felt .. wood .. steel
+        P_(floatParam ("hammass", "Mass",        0.0f, 100.0f, 40.0f, "%", 0));  // mallet .. hammer .. press
+        P_(floatParam ("hampos",  "Strike Pos",  2.0f, 50.0f, 12.5f, "%", 1));   // of the string from its end
+        P_(floatParam ("hamthud", "Thud",        0.0f, 100.0f, 0.0f, "%", 0));
+        P_(logParam   ("hamthz",  "Thud Pitch",  25.0f, 400.0f, 80.0f, "Hz", 0));
     }
 
     static int stagesOf(int choice) { return 64 << mpc::clamp(choice, 0, 6); }
@@ -929,6 +949,9 @@ private:
         s.inCut = g(kInCut); s.resTune = g(kResTune) + g(kResFine) * 0.01f;
         s.fb = excite::feedbackGain(g(kFeedback)); s.fbTrack = g(kFbTrack) * 0.01f; s.pol = gi(kPolarity);
         s.stages = stagesOf(gi(kStages)); s.bbdChip = gi(kBbdChip); s.bbdComp = g(kBbdComp) * 0.01f; s.bbdBleed = g(kBbdBleed) * 0.01f;
+        s.stiff = g(kStiff) * 0.01f; s.bright = g(kBright) * 0.01f;
+        s.ham.mix = g(kHamMix) * 0.01f; s.ham.hard = g(kHamHard) * 0.01f; s.ham.mass = g(kHamMass) * 0.01f;
+        s.ham.pos = g(kHamPos) * 0.01f; s.ham.thud = g(kHamThud) * 0.01f; s.ham.thudHz = g(kHamThudHz);
         s.hiss = g(kHiss) * 0.01f; s.relDamp = g(kRelDamp) * 0.01f;
         s.fbCut = g(kFbCut); s.drive = g(kDrive) * 0.01f;
         s.mix = g(kMix) * 0.01f; s.pan = g(kPan) * 0.01f; s.level = mpc::dsp::dbToGain(g(kLevel));

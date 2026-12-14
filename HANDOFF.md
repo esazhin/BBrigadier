@@ -110,3 +110,35 @@ sometimes. Strings / Brass otherwise "not bad". Start from CLAUDE.md "STEAL dip"
 members at 40 ms): a brass attack (filter env + amp) may expose a re-shared member or a dip that does not reach
 silence. Use the factory preset 23 and trace one card (Voice::dbgY_); sample-difference detectors
 are blind here (see CLAUDE.md).
+
+## 8. COPY / PASTE MODULE PARAMETERS (Eugene 2026-12-13, feature request)
+Copy a module's (section's) parameter values and paste them into another module of the same kind: e.g. EXCITER 1 ->
+EXCITER 2, ENVELOPE 1 -> ENVELOPE 2, FILTER 1 -> FILTER 2, a whole lane's resonator / output -> the other lane, lane A
+-> lane B. Editor: a small copy / paste affordance per box (right-click menu or two tiny icons in the title bar);
+paste maps by role (exciter 1's Shape -> exciter 2's Shape: needs a per-section id mapping table, the lane-local ids of
+the two exciters / filters differ), writes through EditorHost::setNorm with gesture begin/end (one undo step in the
+host), and works across lanes (lane-local ids + "b_"). Clipboard: in the editor (process-wide is fine), not the OS.
+Ask Eugene: also paste between instances? whole-lane copy (A <-> B) as its own button?
+
+## 9. FACTORY PRESET LOUDNESS (Eugene 2026-12-13)
+RESOLVED (Eugene 2026-12-13): the "quiet" was a Bitwig track volume; with it at 0 dB the plugin through Bitwig is
+exactly as loud as the preset played on the MPC. Preset levels stay as they are. (Earlier note: he is testing his listening chain first (MPC Live III
+as the audio interface, headphones in corded mode). Do NOT change any master / level values until he says so.)
+Eugene: "all of the presets are too quiet". They sit around -24 LUFS (he believes they were normalised there); he
+wants factory presets to come out hotter, peaks around -6 dBFS. Do: measure every Content/Presets file the same way
+(a held chord and a few single notes at velocity 100, LUFS-I and peak, through `render`), then set each preset's
+MASTER (or both lanes' Level Out) so a typical chord peaks near -6 dBFS (and note the resulting LUFS, likely
+-14..-18); check nothing hits the soft clip hard (`render stress` limits). Keep relative balance sensible for
+plucks vs pads (peak-normalise plucks, LUFS-guide pads). Ask Eugene whether -6 dBFS peak or a LUFS target is the rule.
+Measured 2026-12-13 (44 Church Keys Hammer, both Level Out + MASTER at 0 dB, via `render`): single C4 vel 100 peak
+-6.6 dBFS / RMS ~-20, vel 64 -8.7 dBFS peak; 5-note chord peak -1.2 dBFS, RMS -14 dBFS. So the engine is not weak, but
+these presets are attack-heavy (hammer / bell flash ~12-14 dB over the body): a PEAK target leaves them sounding
+quiet (Eugene saw ~a quarter of Bitwig's master meter). Recommendation: normalise by LOUDNESS (~-14..-16 LUFS-I on a
+typical phrase) with a true-peak ceiling (~-1 dBFS), not -6 dBFS peak. Also check the Bitwig path itself (CLAP vs
+VST3 / yabridge, Bitwig's meter scale) if a preset measures hot in `render` but reads low there.
+FOUND 2026-12-13: the quietness is the per-preset MASTER trims (an earlier -24 LUFS normalisation wrote `master =` into
+each file: Hollow Reed -16.2, Cello -16.5, A0 Persuader -17.6, Harpsichord -13.8, Slice no Dice -14.7, ... most -4..-12;
+some also `master_hq =` for HQ). Harpsichord at MASTER 0 (lanes -2 / -5.5): single note peak -2 dBFS / RMS -19,
+5-note chord peak 0 dBFS (soft clip) / RMS -12 - Eugene's "-14 in Bitwig" matches the RMS, so Bitwig's readout is
+an average, not the peak. Plan: shift every preset's master (and master_hq) by one common offset (~+10 dB -> ~-14
+LUFS), then cap per preset so a 5-note chord at vel 100 peaks <= -1 dBFS before the soft clip; re-render all, report.

@@ -1,9 +1,10 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
+# 2026-12-13 BLENDER normalised (Eugene): the louder exciter at 100 %, the other in proportion, Level Out compensates
 name = WhinyMonoNoisy
 exshape = 0.53
 exnoise = 70
 nrate = 18000
-exlvl = 82
+exlvl = 100
 edly = 0.5
 eatt = 28.7000008
 edec = 1063.40002
@@ -19,4 +20,5 @@ lpitch = 12
 voices = 1
 glide = 60
 legato = 1
-master = -8.6
+master = 0
+level = -15.12
