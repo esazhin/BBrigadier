@@ -4,6 +4,33 @@
 
 static int cmdFx(const std::string& cmd, int argc, char** argv)
 {
+    if (cmd == "rvswitch")
+    {   // MASTER REVERB engine switched while playing: wet level per 1 s segment (a pluck every 250 ms; the wet = the
+        // render minus the same render with the reverb off). usage: rvswitch [engine sequence, e.g. 0212]
+        using E = ExciteBBD;
+        const std::string seq = argc > 2 ? argv[2] : "0212";
+        std::vector<float> wet[2];
+        for (int on = 0; on < 2; ++on)
+        {
+            Host h; h.e.setProgram(findProgram(h.e, "Init Pluck")); h.e.reset();
+            h.e.set(E::kRvOn, (float)on); h.e.set(E::kRvAmt, 60.0f);
+            std::vector<float> L, R;
+            for (size_t k = 0; k < seq.size(); ++k)
+            {
+                h.e.set(E::kRvEngine, (float)(seq[k] - '0'));
+                for (int q = 0; q < 4; ++q)
+                    h.run(L, R, 12000, { mpc::MidiEvent::noteOn(0, 60 + 7 * (q & 1), 100, 0), mpc::MidiEvent::noteOff(0, 60 + 7 * ((q + 1) & 1), 0) });
+            }
+            wet[on] = L;
+        }
+        for (size_t k = 0; k < seq.size(); ++k)
+        {
+            double a = 0, d = 0; const size_t o = k * 48000;
+            for (size_t i = o + 12000; i < o + 48000; ++i) { const double w = wet[1][i] - wet[0][i]; a += w * w; d += (double)wet[0][i] * wet[0][i]; }
+            std::printf("segment %zu engine %c: wet %6.1f dB vs dry %6.1f dB\n", k, seq[k], 10 * std::log10(a / 36000 + 1e-20), 10 * std::log10(d / 36000 + 1e-20));
+        }
+        return 0;
+    }
     if (cmd == "fx")
     {   // the shared FX: echo spacing (sync 1/8D @ 120 = 375 ms, free 2 s), runaway feedback, chorus on a chord
         struct Case { const char* name; float sync, timeMs, fb, sendCh, sendDl; int mode = 0, pat = 0; };
