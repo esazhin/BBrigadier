@@ -427,6 +427,13 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   loop's own release (fb, FB TRACK; after note off the gain is capped at 0.999) small values do nothing.
   The HAMMER is not in exciter 1's envelope / filter / grain chain (only its level and BLENDER weight); exciter 1's
   BLENDER meter now includes it. Routing it through that chain: Eugene undecided.
+- BBD FILTER CAP NEAR NYQUIST (2026-12-13, Eugene: Hammer Piano's middle C died faster than the octaves around it):
+  the chip / stage filter tables' poles were capped at 0.43 fs and Hi-Fi widened its top poles (x1.30): Hi-Fi at 4096
+  stages then sat right under Nyquist and the loop's loss per pass JUMPED from key to key at 48 kHz (2 s decay -10 ..
+  -65 dB on neighbours; smooth at 96 kHz = a sampling artefact, not the design). Now cap 0.37 fs, no Hi-Fi damping:
+  neighbours within ~3 dB, higher notes decay faster in order. Hi-Fi presets' loudness moved <= 0.3 dB. To check a
+  preset: per-note decay at a fixed time over a run of semitones (scratchpad hp/dec2.sh did it with render chord SET=);
+  compare with SR=96000. Eugene: changing preset sound is fine when it improves them.
 - DRUM RESONATOR - EXT IN IS ALWAYS THE LAST FACTORY PRESET (Eugene: the external-input example): file 99 ...; new
   presets take numbers below it.
 - SAMPLE EXCITER (v1.1, 2026-12-13, Eugene's design "EXT IN with pre-loaded samples"): src/voice/sample_player.h.

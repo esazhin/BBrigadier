@@ -14,6 +14,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <complex>
 #include <memory>
 #include <mutex>
@@ -236,8 +237,11 @@ struct Tables
     {
         const int c = std::clamp(chip, 0, kNumChips - 1);
         const int sb = std::clamp(stageBin, 0, kNumStageBins - 1);
-        // Cap filter poles strictly below 0.43 * fs so every chip x stage table stays stable at 44.1 kHz+
-        const double maxScale = (0.43 * fs) / j60::kMaxPoleHz;
+        // Filter poles stay below the cap (below) so every chip x stage table is stable at 44.1 kHz+
+        // Cap the filter poles at 0.37 fs (was 0.43: Hi-Fi at 4096 stages sat at ~0.43 fs, too close to Nyquist - the
+        // loop's loss per pass then jumped from key to key at 48 kHz, decays -10 .. -65 dB at 2 s on neighbouring notes;
+        // smooth at 96 kHz. Eugene 2026-12-13, Hammer Piano: "middle C dies faster than the octaves around it")
+        const double maxScale = (0.37 * fs) / j60::kMaxPoleHz;
         const double k = std::clamp(kChipScale[c] * kStageScale[sb], 0.10, maxScale);
         static std::mutex mx;
         static std::vector<std::unique_ptr<Tables>> cache;
@@ -261,11 +265,12 @@ struct Tables
         //  0 Juno-60: exact Roland MN3009 balanced response (bit-identical at 1024)
         //  1 MN3005:  warm creamy over-damped upper rolloff (silky dark, zero spikiness)
         //  2 SAD1024: punchy Reticon mid-focused presence knee (strictly <= 1.0 peak)
-        //  3 Hi-Fi:   maximally flat open studio passband
+        //  3 Hi-Fi:   open studio passband (the widest scale; no extra pole damping)
         double upperDamp = kStageDamp[sb];
         if (c == kChipMn3005)       upperDamp *= 1.24;
         else if (c == kChipSad1024) upperDamp *= 0.88;
-        else if (c == kChipHiFi)    upperDamp *= 1.30;
+        // (Hi-Fi: no extra damping - its x1.30 widened the top poles' roll-off into the band near Nyquist: the same
+        //  key-to-key loss jumps, 2026-12-13)
         if (std::fabs(upperDamp - 1.0) > 1e-6)
         {
             dampPair(rin,  pin,  3, 4, upperDamp);
