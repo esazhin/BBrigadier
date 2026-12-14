@@ -24,7 +24,19 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
 
 - Eugene's own presets: MorningDAW saves them as `~/.local/share/Morningdew Media/Morningdew MorningDAW/Settings/
   instruments/BBrigadier/*.mdpreset` (older ones in instruments/ExciteBBD/; JSON; `state.data` = base64 MPCP chunk + 1 byte preset index). Params map by id.
-- Editor: `desktop/editor.h` + `editor_bind.h` (sections). editor.h #undefs Xlib's Bool/None: include it AFTER the engine.
+- SOURCE LAYOUT (split 2026-12-13, verbatim moves, all 164 preset / screenshot hashes identical). Still ONE translation
+  unit everywhere (render / CLAP / MPC include ExciteBBD.cpp; the MPC build compiles src/*.cpp only: never put a .cpp in src/):
+  * src/ExciteBBD.cpp = the class (param enum, members, declarations) + src/engine/: params.h (constructor = globals,
+    addLaneParams), format.h (value text), state.h, presets.h, panel.h (fillLane / mappable / readLane), notes.h (MIDI,
+    allocation, unison), process.h (prepare / reset / process / FX chain / live values).
+  * src/voice.h = the card (class Voice) + src/voice/: settings.h (LaneSet & parts, mod consts), osc.h (MorphOsc),
+    envelope.h (DADSR), filter.h (VoiceFilter), granulator.h, stiffness.h, hammer.h.
+  * desktop/editor.h = includes only + desktop/editor/: model.h (EditorHost / Section / Frame), ui.h (class Ui decl),
+    ui_input / ui_anim / ui_layout / ui_dice / ui_draw / ui_draw_ctl / ui_pipes .h, window_win32.h, window_x11.h, png.h.
+  * tools/render.cpp = dispatcher + tools/render/: host.h, measure_delay.h, spectrum.h, cmd_*.h (command groups; each
+    returns kNotMine for a command it does not own).
+  Long member functions live out of the class as `inline Class::name(...)` in those files; add new ones the same way.
+- Editor: `desktop/editor.h` (-> desktop/editor/) + `editor_bind.h` (sections). editor.h #undefs Xlib's Bool/None: include it AFTER the engine.
 
 - Engine split: `src/voice.h` (one card: 2 exciters -> BBD loop, tolerances, drift), `src/ExciteBBD.cpp` (params per
   lane: lane A = v0 ids, lane B = "b_" + id; allocation; modes; presets). see the enum for counts (v0.9: 176 per lane + 50 globals = 402, 403 in CLAP with PRESET). Editor sections hold lane-LOCAL ids; CLAP pages/modules are generated from them.

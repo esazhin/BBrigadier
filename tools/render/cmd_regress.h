@@ -1,0 +1,699 @@
+// render/cmd_regress.h - regress: the pass / fail suite
+// (split out of render.cpp, 2026-12-13: verbatim; included by render.cpp, one translation unit)
+#pragma once
+
+static int cmdRegress(const std::string& cmd, int argc, char** argv)
+{
+    if (cmd == "regress")
+    {   // pass / fail checks for bugs found in the v0.5 review (each line: ok or FAIL)
+        using E = ExciteBBD;
+        int fails = 0;
+        auto check = [&](bool ok, const char* what, const std::string& detail) { fails += !ok; std::printf("%-4s %-52s %s\n", ok ? "ok" : "FAIL", what, detail.c_str()); };
+        auto rms = [](const std::vector<float>& a, size_t s0, size_t e0) { double x = 0; for (size_t i = s0; i < e0 && i < a.size(); ++i) x += a[i] * a[i]; return std::sqrt(x / (double)std::max<size_t>(1, e0 - s0)); };
+        char b[160];
+        // Drive automation crosses both cascade thresholds. Processing the
+        // same input with different block boundaries must keep ADAA history.
+        {
+            auto driveSweep = [](int block) {
+                excite::LaneTube tube;
+                tube.prepare(44100);
+                std::vector<float> samples;
+                for (float drive : {0.18f, 0.05f, 0.57f, 0.42f, 0.86f, 0.11f, 0.95f})
+                {
+                    tube.set(excite::kPreEF86, drive, -3.5f, 2.5f, 4.5f, excite::kAmp6L6, 0, 0, 0);
+                    for (int offset = 0; offset < 4096; offset += block)
+                    {
+                        float l[128], r[128];
+                        const int n = std::min(block, 4096 - offset);
+                        for (int i = 0; i < n; ++i) {
+                            l[i] = 0.17f * std::sin(0.016f * (offset+i));
+                            r[i] = 0.45f * std::cos(0.14f * (offset+i));
+                        }
+                        tube.process(l, r, n);
+                        for (int i = 0; i < n; ++i) { samples.push_back(l[i]); samples.push_back(r[i]); }
+                    }
+                }
+                return samples;
+            };
+            auto ref = driveSweep(128);
+            check(ref == driveSweep(37) && rms(ref, 0, ref.size()) > 0.01,
+                  "tube drive crosses 12% and 42% without block dependence", "37 vs 128");
+        }
+        // A silent card stays allocated while held, then sleeps well before the
+        // 70 ms noise/steal peak decays by 80 dB. A ringing bass note must survive.
+        for (int B : { 37, 128, 1024 })
+        {
+            Host h;
+            for (int i = 0; i < h.e.numParams(); ++i) h.e.set(i, h.e.param(i).def);
+            h.e.set(E::kMix, 100); h.e.set(E::kHiss, 0); h.e.set(E::kRelDamp, 100);
+            h.e.set(E::kEnvRelease, 5); h.e.set(E::kEnv2Release, 5);
+            h.e.reset();
+            std::vector<float> l, r;
+            h.runB(l, r, 2880, B, { mpc::MidiEvent::noteOn(0, 60, 100, 0) });
+            const bool held = h.e.activeVoices() == 1;
+            h.runB(l, r, 19200, B, { mpc::MidiEvent::noteOff(0, 60, 0) });
+            check(held && h.e.activeVoices() == 0 && rms(l, 0, 2880) > 1e-5,
+                  "damped pluck retires promptly after release", std::to_string(B));
+            h.e.set(E::kFeedback, 100); h.e.set(E::kRelDamp, 0); h.e.reset();
+            l.clear(); r.clear();
+            h.runB(l, r, 14400, B, { mpc::MidiEvent::noteOn(0, 36, 100, 0),
+                                      mpc::MidiEvent::noteOff(0, 36, 2880) });
+            check(h.e.activeVoices() == 1 && rms(l, 12000, 14400) > 1e-4,
+                  "released bass resonator keeps ringing", std::to_string(B));
+        }
+        // 1. the host's block size must not change the sound, with routings to Level / Pan / an envelope time
+        for (int withMod = 0; withMod < 2; ++withMod)
+        {
+            std::vector<float> ref; double worst = 0;
+            for (int B : { 128, 16, 37, 1000, 4096 })
+            {
+                Host h; h.e.setProgram(0); h.e.reset(); h.e.set(E::kAnalog, 0.0f); h.e.set(E::kEnvSustain, 80.0f);
+                if (withMod)
+                {
+                    h.e.set(E::modSrc(0), (float)excite::kSrcVel); h.e.set(E::modDst(0), (float)E::kLevel); h.e.set(E::modDep(0), -100.0f);
+                    h.e.set(E::modSrc(1), (float)excite::kSrcVel); h.e.set(E::modDst(1), (float)E::kPan); h.e.set(E::modDep(1), 100.0f);
+                    h.e.set(E::modSrc(2), (float)excite::kSrcLfo1); h.e.set(E::modDst(2), (float)E::kEnvDecay); h.e.set(E::modDep(2), 30.0f);
+                }
+                std::vector<float> L, R;
+                h.runB(L, R, 48000, B, { mpc::MidiEvent::noteOn(0, 48, 127, 5), mpc::MidiEvent::noteOn(0, 55, 127, 700), mpc::MidiEvent::noteOff(0, 48, 30000) });
+                if (ref.empty()) ref = L;
+                for (size_t i = 0; i < L.size(); ++i) worst = std::max(worst, (double)std::fabs(L[i] - ref[i]));
+            }
+            std::snprintf(b, sizeof b, "max difference %.2g", worst);
+            check(worst < 1e-5, withMod ? "block size: same sound (with routings)" : "block size: same sound (no routings)", b);
+        }
+        // 1b. ... also when cards are STOLEN (chirp / clean), a Dynamic unison stack re-shares, mono legato slides: each moves
+        //     a card to a new key (pan, overlap gain, stack gain), which used to wait for the next host block. L and R
+        {
+            struct Case { const char* name; int voices, steal, unison, legato; };
+            const Case cases[] = { { "steal chirp", 2, 0, 0, 0 }, { "steal clean", 2, 1, 0, 0 }, { "dynamic unison", 8, 0, 1, 0 }, { "mono legato", 1, 0, 0, 1 }, { "mono retrigger", 1, 0, 0, 0 } };
+            std::string det; double all = 0;
+            for (const Case& cs : cases)
+            {
+                std::vector<float> refL, refR; double worst = 0;
+                for (int B : { 128, 16, 37, 1000, 4096 })
+                {
+                    Host h; h.e.setProgram(0); h.e.reset(); h.e.set(E::kAnalog, 0.0f); h.e.set(E::kEnvSustain, 80.0f); h.e.set(E::kSpread, 100.0f);
+                    h.e.set(E::kVoices, (float)cs.voices); h.e.set(E::kSteal, (float)cs.steal); h.e.set(E::kUnison, (float)cs.unison); h.e.set(E::kLegato, (float)cs.legato);
+                    std::vector<float> L, R;
+                    h.runB(L, R, 60000, B, { mpc::MidiEvent::noteOn(0, 36, 110, 5), mpc::MidiEvent::noteOn(0, 55, 90, 7001), mpc::MidiEvent::noteOn(0, 72, 127, 15003),
+                                             mpc::MidiEvent::noteOff(0, 55, 21000), mpc::MidiEvent::noteOn(0, 84, 70, 26017), mpc::MidiEvent::noteOff(0, 84, 40000) });
+                    if (refL.empty()) { refL = L; refR = R; }
+                    for (size_t i = 0; i < L.size(); ++i) worst = std::max({ worst, (double)std::fabs(L[i] - refL[i]), (double)std::fabs(R[i] - refR[i]) });
+                }
+                char t[64]; std::snprintf(t, sizeof t, "%s%s %.2g", det.empty() ? "" : ", ", cs.name, worst); det += t;
+                all = std::max(all, worst);
+            }
+            check(all < 1e-5, "block size: steals, unison, legato (L + R)", det);
+        }
+        // 2. a mono note after a unison stack: full level, centred
+        {
+            double lv[2], bal[2];
+            for (int pre = 0; pre < 2; ++pre)
+            {
+                Host h; h.e.set(E::kAnalog, 0.0f); h.e.set(E::kSpread, 0.0f); h.e.set(E::kEnvSustain, 80.0f); h.e.set(E::kUnison, 3.0f);
+                std::vector<float> L, R;
+                if (pre) { h.run(L, R, 4800, { mpc::MidiEvent::noteOn(0, 60, 100, 0) }); h.run(L, R, 48000 * 3, { mpc::MidiEvent::noteOff(0, 60, 0) }); }
+                h.e.set(E::kVoices, 1.0f);
+                std::vector<float> a, c; h.run(a, c, 48000, { mpc::MidiEvent::noteOn(0, 60, 100, 0) });
+                double el = 0, er = 0; for (size_t i = 24000; i < a.size(); ++i) { el += a[i] * a[i]; er += c[i] * c[i]; }
+                lv[pre] = 10 * std::log10(el + er); bal[pre] = 10 * std::log10(er / el);
+            }
+            std::snprintf(b, sizeof b, "level %+.1f dB vs fresh, R-L %+.1f dB", lv[1] - lv[0], bal[1]);
+            check(std::fabs(lv[1] - lv[0]) < 1.0 && std::fabs(bal[1]) < 1.0, "mono after unison: level and place", b);
+        }
+        // 3. CHANNEL mode: a note-off on channel 1 leaves lane B's note (channel 2) sounding
+        {
+            Host h; h.e.set(E::kMode, 2.0f); h.e.set(E::laneIndex(1, E::kVoices), 8.0f);
+            h.e.set(E::kEnvSustain, 80.0f); h.e.set(E::laneIndex(1, E::kEnvSustain), 80.0f);
+            std::vector<float> L, R;
+            h.run(L, R, 4800, { mpc::MidiEvent::noteOn(0, 60, 100, 0), mpc::MidiEvent::noteOn(1, 60, 100, 1) });
+            h.run(L, R, 128, { mpc::MidiEvent::noteOff(0, 60, 0) });
+            std::vector<float> a, c; h.run(a, c, 48000);
+            Host g; g.e.set(E::kMode, 2.0f); g.e.set(E::laneIndex(1, E::kVoices), 8.0f); g.e.set(E::laneIndex(1, E::kEnvSustain), 80.0f);
+            std::vector<float> x, y; g.run(x, y, 4800 + 128, { mpc::MidiEvent::noteOn(1, 60, 100, 0) }); std::vector<float> x2, y2; g.run(x2, y2, 48000);
+            const double got = rms(a, 24000, 48000), want = rms(x2, 24000, 48000);
+            std::snprintf(b, sizeof b, "lane B rms %.4f, alone %.4f", got, want);
+            check(got > 0.5 * want, "channel mode: note-off per channel", b);
+        }
+        // 4. the automatic stage halving undoes itself when the pitch comes back down
+        {
+            Host h; h.e.set(E::kStages, 5.0f); h.e.set(E::kEnvSustain, 80.0f); h.e.set(E::kBendRange, 24.0f);
+            std::vector<float> L, R;
+            h.run(L, R, 4800, { mpc::MidiEvent::noteOn(0, 86, 100, 0) });
+            const int before = h.e.debugStages();
+            mpc::MidiEvent pb; pb.size = 3; pb.data[0] = 0xE0; pb.data[1] = 0x7F; pb.data[2] = 0x7F; h.run(L, R, 9600, { pb });
+            const int bent = h.e.debugStages();
+            pb.data[1] = 0; pb.data[2] = 0x40; h.run(L, R, 9600, { pb });
+            const int back = h.e.debugStages();
+            bool fin = true; for (float v : L) fin = fin && std::isfinite(v);
+            for (float v : R) fin = fin && std::isfinite(v);
+            std::snprintf(b, sizeof b, "%d -> bent up %d -> back %d%s", before, bent, back, fin ? "" : ", NOT FINITE");
+            check(back == before && bent < before && fin, "stages: halved up high, restored after", b);
+            // ... and the ringing note carries on through each switch: no dropout. The lowest 2.5 ms window (hop 0.5 ms)
+            // through the switch vs the quieter of the steady levels before and after (the old cut ring dipped to ~0.55)
+            auto dip = [&](size_t at)
+            {
+                const double before = rms(L, at - 2400, at - 120), after = rms(L, at + 2400, at + 4800);
+                double lo = 1e9; for (size_t i = at - 120; i < at + 2400; i += 24) lo = std::min(lo, rms(L, i, i + 120));
+                return lo / std::max(1e-9, std::min(before, after));
+            };
+            const double up = dip(4800), down = dip(14400);
+            std::snprintf(b, sizeof b, "lowest level through the switch vs steady: bend up %.2f, back %.2f", up, down);
+            check(up > 0.7 && down > 0.7, "stages: no dropout when the chain switches", b);
+        }
+        // 5. a long delay: cutting the send keeps the repeats in flight; a send raised later replays nothing stale
+        {
+            double kept = 0, cutR = 0, stale = 0;
+            for (int cut = 0; cut < 2; ++cut)
+            {
+                Host h; h.e.setProgram(0); h.e.reset();
+                h.e.set(E::kDlSync, 0.0f); h.e.set(E::kDlTime, 1500.0f); h.e.set(E::kDlFb, 40.0f); h.e.set(E::kSendDl, 80.0f); h.e.set(E::kMix, 100.0f);
+                h.e.set(E::kEnvDecay, 20.0f); h.e.set(E::kFeedback, 30.0f);
+                std::vector<float> L, R;
+                h.runB(L, R, 4800, 128, { mpc::MidiEvent::noteOn(0, 60, 100, 0), mpc::MidiEvent::noteOff(0, 60, 2000) });
+                if (cut) h.e.set(E::kSendDl, 0.0f);
+                h.run(L, R, 48000 * 8);
+                (cut ? cutR : kept) = rms(L, (size_t)(1.45 * 48000), (size_t)(1.65 * 48000));
+                if (cut) { std::vector<float> L2, R2; h.e.set(E::kSendDl, 80.0f); h.run(L2, R2, 48000 * 2); for (float v : L2) stale = std::max(stale, (double)std::fabs(v)); }
+            }
+            std::snprintf(b, sizeof b, "first repeat %.4f (send kept %.4f), stale peak %.5f", cutR, kept, stale);
+            check(cutR > 0.5 * kept && stale < 1e-4, "delay: repeats survive a cut send, no stale replay", b);
+        }
+        // 6. ASSIGN: ROTATE moves on to the next card, RESET starts from card 1 (once the cards have gone to sleep)
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            Host h; h.e.setProgram(0); h.e.reset(); h.e.set(E::kAssign, (float)mode);
+            std::string seq; bool okSeq = true;
+            for (int k = 0; k < 5; ++k)
+            {
+                std::vector<float> L, R; h.run(L, R, 64, { mpc::MidiEvent::noteOn(0, 60, 90, 0) });
+                const int card = h.e.debugCardOf(60);
+                seq += std::to_string(card + 1) + " ";
+                okSeq = okSeq && card == (mode == 0 ? k : 0);
+                h.run(L, R, 48000 * 4, { mpc::MidiEvent::noteOff(0, 60, 0) });
+            }
+            check(okSeq, mode == 0 ? "assign ROTATE: cards in turn" : "assign RESET: card 1 each time", seq);
+        }
+        {   // SPLIT OVERLAP: split C3, overlap 12: below only A, C3..B3 both (A fading out, B in, equal power), C4 up only B
+            auto lanes = [&](int note, double& a, double& b) {
+                double lv[2];
+                for (int l = 0; l < 2; ++l)
+                {
+                    Host h; h.e.setProgram(0); h.e.reset();
+                    for (int k = 0; k < E::kLaneParams; ++k) h.e.set(E::laneIndex(1, k), h.e.get(E::laneIndex(0, k)));   // (both lanes the same patch, whatever preset 0 is)
+                    h.e.set(E::kMode, 1.0f); h.e.set(E::kSplit, 48.0f); h.e.set(E::kSplitFade, 12.0f);
+                    h.e.set(E::laneIndex(l, E::kVoices), 8.0f);
+                    h.e.set(E::laneIndex(1 - l, E::kVoices), 0.0f);          // hear one lane (the fade is per lane)
+                    std::vector<float> L, R; h.run(L, R, (int)(0.3 * h.sr), { mpc::MidiEvent::noteOn(0, note, 100, 0) });
+                    double e = 0; for (size_t i = (size_t)(0.05 * h.sr); i < L.size(); ++i) e += L[i] * L[i] + R[i] * R[i];
+                    lv[l] = e;
+                }
+                a = lv[0]; b = lv[1];
+            };
+            double a0, b0; lanes(46, a0, b0);
+            double a1, b1; lanes(60, a1, b1);
+            std::string d; { char t[96]; std::snprintf(t, sizeof t, "below %.1g/%.1g above %.1g/%.1g | ", a0, b0, a1, b1); d += t; }
+            bool ok = b0 < 1e-6 * a0 && a1 < 1e-6 * b1, mono = true;
+            double lastF = 1.0;
+            for (int n = 48; n < 60; n += 2)
+            {   // A's share of the power on a shared key (both lanes play the same patch): cos^2 of the way across
+                double a, b; lanes(n, a, b);
+                const double f = a / (a + b + 1e-30), want = std::pow(std::cos(0.5 * 3.14159265 * ((n - 48) + 0.5) / 12.0), 2.0);
+                char t[64]; std::snprintf(t, sizeof t, "%d:%.2f ", n, f); d += t;
+                ok = ok && std::fabs(f - want) < 0.08; mono = mono && f < lastF; lastF = f;
+            }
+            check(ok && mono, "split overlap: A fades out, B in across C3..B3", d);
+        }
+        {   // FX on / off: chorus and delay switched off get no input (a send to them is silent)
+            for (int fx = 0; fx < 2; ++fx)
+            {
+                double wet[2];
+                for (int on = 0; on < 2; ++on)
+                {
+                    Host h; h.e.setProgram(0); h.e.reset();
+                    h.e.set(E::kLevel, 0.0f); h.e.set(fx ? E::kSendDl : E::kSendCh, 100.0f); h.e.set(fx ? E::kDlOn : E::kChOn, (float)on);
+                    std::vector<float> L, R; h.run(L, R, (int)(1.0 * h.sr), { mpc::MidiEvent::noteOn(0, 60, 100, 0) });
+                    std::vector<float> L0, R0;
+                    Host g; g.e.setProgram(0); g.e.reset(); g.e.set(E::kLevel, 0.0f); g.e.set(fx ? E::kSendDl : E::kSendCh, 0.0f);
+                    g.run(L0, R0, (int)(1.0 * g.sr), { mpc::MidiEvent::noteOn(0, 60, 100, 0) });
+                    double e = 0; for (size_t i = 0; i < L.size(); ++i) e += (L[i] - L0[i]) * (L[i] - L0[i]);
+                    wet[on] = e;
+                }
+                char t[96]; std::snprintf(t, sizeof t, "wet energy off %.2g, on %.2g", wet[0], wet[1]);
+                check(wet[0] < 1e-12 && wet[1] > 1e-4, fx ? "delay off: no wet signal" : "chorus off: no wet signal", t);
+            }
+        }
+        {   // MULTI-TAP: each tap where the pattern puts it on the chain, at its level / pan (every pattern, ping or not)
+            double wt, wl; measureTaps(375.0, false, wt, wl);
+            char t[96]; std::snprintf(t, sizeof t, "worst tap time %.2f ms, level %.2f dB", wt, wl);
+            check(wt < 0.5 && wl < 0.5, "delay multi-tap: tap times and levels", t);
+        }
+        {   // PITCH RAMP: each repeat shifted by the ramp (pitch per pass), on the beat, no clicks at the ramp resets. A
+            // two-line shifter has no sharper pitch than ~half its sideband spacing (1 / ramp period: 7 Hz = 37 ct at 330 Hz)
+            double c1, ct, click, late; measureRamp({ 7.0f, 5.0f, 2.0f, -5.0f }, false, c1, ct, click, late);
+            char t[120]; std::snprintf(t, sizeof t, "one pass %.1f ct, repeats %.1f ct/pass, %.1f ms off, click %.3f", c1, ct, late, click);
+            check(c1 < 20.0 && ct < 20.0 && late < 10.0 && click < 0.05, "delay pitch ramp: pitch per repeat, timing, clicks", t);
+        }
+        {   // SLAP: one repeat on time, nothing after it, darker than ECHO at the same time
+            double t, sec; bool dark; measureSlap(false, t, sec, dark);
+            char tt[120]; std::snprintf(tt, sizeof tt, "%.2f ms off, next repeat %.0f dB, darker %s", t, sec, dark ? "yes" : "no");
+            check(t < 3.0 && sec < -40.0 && dark, "delay slap: one repeat, on time, darker", tt);
+        }
+        {   // SWELL (240 ms): every repeat's / tap's front held back (the lookahead tap shuts the VCA in time), no clicks
+            double f, c; measureSwell(240.0f, false, f, c);
+            char tt[96]; std::snprintf(tt, sizeof tt, "fronts held back by >= %.1f dB, click index %.3f", -f, c);
+            check(f < -30.0 && c < 0.08, "delay swell: each repeat fades in, no clicks", tt);
+        }
+        {   // mode switches while repeats ring: the return fades out, switches, fades in - no click
+            Host h; h.e.setProgram(0); h.e.reset(); h.e.set(E::kAnalog, 0.0f);
+            h.e.set(E::kSendDl, 80.0f); h.e.set(E::kDlSync, 0.0f); h.e.set(E::kDlTime, 150.0f); h.e.set(E::kDlFb, 80.0f); h.e.set(E::kEnvSustain, 60.0f);
+            std::vector<float> L, R, L0, R0;
+            h.run(L, R, 24000, { mpc::MidiEvent::noteOn(0, 60, 100, 0) });
+            Host g; g.e.setProgram(0); g.e.reset(); g.e.set(E::kAnalog, 0.0f); g.e.set(E::kEnvSustain, 60.0f);   // the dry alone
+            g.run(L0, R0, 24000, { mpc::MidiEvent::noteOn(0, 60, 100, 0) });
+            double worst = 0, steady = 0;
+            for (int m : { 1, 2, 3, 0, 2, 1, 0 })
+            {
+                h.e.set(E::kDlMode, (float)m);
+                const size_t a = L.size();
+                h.run(L, R, 9600); g.run(L0, R0, 9600);
+                for (size_t i = a + 2; i < L.size(); ++i)
+                {   // the wet part's second difference: around the switch (first 20 ms) vs after
+                    const double w0 = L[i] - L0[i], w1 = L[i - 1] - L0[i - 1], w2 = L[i - 2] - L0[i - 2], d2 = std::fabs(w0 - 2 * w1 + w2);
+                    if (i < a + 960) worst = std::max(worst, d2); else steady = std::max(steady, d2);
+                }
+            }
+            char tt[96]; std::snprintf(tt, sizeof tt, "2nd difference at switches %.4f, while playing %.4f", worst, steady);
+            check(worst <= 1.2 * steady, "delay mode switch: no click", tt);
+        }
+        {   // the delay modes: the host's block size must not change the sound (the mode set before the first block)
+            struct DlCase { const char* name; int mode, pat; float duck; bool ping; float swell = 0.0f; };
+            const DlCase cases[] = { { "echo + duck", 0, 0, 60, false }, { "multi-tap MN3011 ping", 1, 0, 0, true }, { "multi-tap even + duck", 1, 1, 80, false },
+                                     { "pitch ramp ping", 2, 0, 0, true }, { "slap ping + duck", 3, 0, 50, true }, { "echo + swell", 0, 0, 0, false, 50 },
+                                     { "multi-tap MN3011 + swell", 1, 0, 0, true, 70 } };
+            double worst = 0; std::string names;
+            for (const DlCase& c : cases)
+            {
+                std::vector<float> ref;
+                for (int B : { 128, 16, 37, 1000, 4096 })
+                {
+                    Host h; h.e.setProgram(0); h.e.reset(); h.e.set(E::kAnalog, 0.0f);
+                    h.e.set(E::kSendDl, 70.0f); h.e.set(E::kDlSync, 0.0f); h.e.set(E::kDlTime, 180.0f); h.e.set(E::kDlFb, 60.0f);
+                    h.e.set(E::kDlMode, (float)c.mode); h.e.set(E::kDlTaps, (float)c.pat); h.e.set(E::kDlDuck, c.duck); h.e.set(E::kDlPing, c.ping ? 1.0f : 0.0f); h.e.set(E::kDlSwell, c.swell);
+                    std::vector<float> L, R;
+                    h.runB(L, R, 48000, B, { mpc::MidiEvent::noteOn(0, 48, 127, 5), mpc::MidiEvent::noteOn(0, 55, 127, 700), mpc::MidiEvent::noteOff(0, 48, 9000), mpc::MidiEvent::noteOff(0, 55, 9000) });
+                    if (ref.empty()) ref = L;
+                    for (size_t i = 0; i < L.size(); ++i) worst = std::max(worst, (double)std::fabs(L[i] - ref[i]));
+                }
+                names += std::string(names.empty() ? "" : ", ") + c.name;
+            }
+            char t[200]; std::snprintf(t, sizeof t, "max difference %.2g (%s)", worst, names.c_str());
+            check(worst < 1e-5, "delay modes: same sound at any block size", t);
+        }
+        {   // DELAY DUCK 100 %: the repeats at least 24 dB down while the note plays, back within 1 dB after RELEASE
+            const Stereo w0 = duckWet(0.0f, 400.0f), w = duckWet(100.0f, 400.0f);
+            const double held = levelDb(w, 0.5, 2.0) - levelDb(w0, 0.5, 2.0), after = levelDb(w, 2.6, 3.2) - levelDb(w0, 2.6, 3.2);
+            char t[96]; std::snprintf(t, sizeof t, "playing %+.1f dB, after the note %+.1f dB (vs duck 0)", held, after);
+            check(held < -24.0 && std::fabs(after) < 1.0, "delay duck: held down while playing, blooms after", t);
+        }
+        // v0.7 WARP / SYNC / FOLD
+        {   // amounts 0: the original oscillator, bit for bit (also once a warp excursion has ended)
+            long diff = 0, total = 0;
+            for (float shape : { 0.0f, 0.6f, 1.0f, 2.0f, 2.5f, 3.0f })
+                for (double hz : { 41.2, 440.0, 2637.0, 15000.0 })
+                {
+                    excite::MorphOsc a; OldMorphOsc o; a.setSampleRate(48000.0); o.setSampleRate(48000.0); a.reset(0.71f); o.reset(0.71f);
+                    for (int i = 0; i < 24000; ++i)
+                    {
+                        const float f = (float)(i < 12000 ? hz : hz * 0.77);
+                        a.setFrequency(f); o.setFrequency(f);
+                        const float ya = a.process(shape, 0.0f, i >= 300 && i < 900 ? 0.4f : 0.0f, 0.0f), yo = o.process(shape);
+                        if (i < 300 || i > 900 + 4800 + 240 + 1) { ++total; diff += ya != yo; }
+                    }
+                }
+            std::snprintf(b, sizeof b, "%ld of %ld samples differ", diff, total);
+            check(diff == 0, "wave: amounts 0 = the original oscillator", b);
+        }
+        {   // SYNC keeps the note's pitch (a non-integer ratio), and WARP sets the square's duty cycle
+            double worst = 0;
+            for (double hz : { 110.0, 440.0, 880.0 })
+            {
+                const auto y = oscRun(hz, 2.0f, 0.0f, 0.9f, 0.0f, 48000 + 16384);
+                worst = std::max(worst, std::fabs(1200 * std::log2(estimateF0(y.data() + 48000, 16384, 48000.0, 0.8 * hz, 1.25 * hz) / hz)));
+            }
+            const auto y = oscRun(100.0, 3.0f, 0.5f, 0.0f, 0.0f, 96000);
+            long hi = 0; for (size_t i = 48000; i < y.size(); ++i) hi += y[i] > 0.0f;
+            std::snprintf(b, sizeof b, "sync 90 %%: worst %.2f ct; warp 50 %% square duty %.2f %% (26)", worst, 100.0 * (double)hi / 48000.0);
+            check(worst < 3.0 && std::fabs(100.0 * (double)hi / 48000.0 - 26.0) < 0.5, "wave: sync keeps the pitch, warp = pulse width", b);
+        }
+        {   // the paths switch without a click (an LFO through 0): 2nd difference at the switches vs steady
+            excite::MorphOsc a; a.setSampleRate(48000.0); a.setFrequency(220.0f);
+            std::vector<float> y;
+            for (int i = 0; i < 48000; ++i) y.push_back(a.process(0.0f, i >= 4800 && i < 14400 ? 0.02f : 0.0f, 0.0f, 0.0f));
+            auto d2 = [&](size_t i0, size_t i1) { double m = 0; for (size_t i = i0; i < i1; ++i) m = std::max(m, (double)std::fabs(y[i] - 2 * y[i - 1] + y[i - 2])); return m; };
+            const double in = d2(4800, 6800) / d2(9000, 14000), out = d2(14400, 22000) / d2(9000, 14000);
+            std::snprintf(b, sizeof b, "2nd difference in %.2f / out %.2f x steady", in, out);
+            check(in < 1.5 && out < 1.5, "wave: the 4x path switches in / out cleanly", b);
+        }
+        {   // block size with routings sweeping the amounts (LFOs through 0, velocity, env), both exciters
+            std::vector<float> ref; double worst = 0;
+            for (int B : { 128, 16, 37, 1000, 4096 })
+            {
+                Host h; h.e.setProgram(0); h.e.reset(); h.e.set(E::kAnalog, 0.0f); h.e.set(E::kEnvSustain, 80.0f); h.e.set(E::kEx2On, 1.0f); h.e.set(E::kEnv2Sustain, 80.0f);
+                h.e.set(E::kExSync, 20.0f); h.e.set(E::kEx2Warp, 10.0f); h.e.set(E::kLfoRate, 7.0f); h.e.set(E::kLfo2Rate, 3.0f);
+                const int tg[] = { E::kExSync, E::kExFold, E::kExWarp, E::kEx2Warp, E::kEx2Sync, E::kEx2Fold };
+                const int src[] = { excite::kSrcLfo1, excite::kSrcLfo2, excite::kSrcVel, excite::kSrcLfo1, excite::kSrcEnv1, excite::kSrcLfo2 };
+                for (int m = 0; m < 6; ++m) { h.e.set(E::modSrc(m), (float)src[m]); h.e.set(E::modDst(m), (float)tg[m]); h.e.set(E::modDep(m), m & 1 ? -60.0f : 60.0f); }
+                std::vector<float> L, R;
+                h.runB(L, R, 48000, B, { mpc::MidiEvent::noteOn(0, 48, 127, 5), mpc::MidiEvent::noteOn(0, 67, 90, 700), mpc::MidiEvent::noteOff(0, 48, 30000) });
+                if (ref.empty()) ref = L;
+                for (size_t i = 0; i < L.size(); ++i) worst = std::max(worst, (double)std::fabs(L[i] - ref[i]));
+            }
+            std::snprintf(b, sizeof b, "max difference %.2g", worst);
+            check(worst == 0.0, "wave: block size, routings sweeping warp/sync/fold", b);
+        }
+        {   // extremes: every amount swept full range by fast LFOs / S&H / velocity, across the keyboard, bends, glide
+            bool bad = false; float peak = 0; double oscPk = 0;
+            for (int shape = 0; shape <= 3; ++shape)
+            {
+                Host h; h.e.set(E::kMaster, -24.0f); h.e.set(E::kExcShape, (float)shape); h.e.set(E::kEx2On, 1.0f); h.e.set(E::kEx2Shape, 3.0f - (float)shape);
+                h.e.set(E::kEnvSustain, 100.0f); h.e.set(E::kEnv2Sustain, 100.0f); h.e.set(E::kFeedback, 102.0f); h.e.set(E::kGlide, 200.0f); h.e.set(E::kBendRange, 24.0f);
+                h.e.set(E::kLfoRate, 30.0f); h.e.set(E::kLfoShape, 4.0f); h.e.set(E::kLfo2Rate, 13.0f);
+                for (int k : { E::kExWarp, E::kExSync, E::kExFold, E::kEx2Warp, E::kEx2Sync, E::kEx2Fold }) h.e.set(k, 50.0f);
+                const int tg[] = { E::kExSync, E::kExFold, E::kExWarp, E::kEx2Warp, E::kEx2Sync, E::kEx2Fold, E::kExcShape };
+                for (int m = 0; m < 7; ++m) { h.e.set(E::modSrc(m), (float)(m % 3 == 0 ? excite::kSrcLfo1 : m % 3 == 1 ? excite::kSrcLfo2 : excite::kSrcVel)); h.e.set(E::modDst(m), (float)tg[m]); h.e.set(E::modDep(m), m & 1 ? -100.0f : 100.0f); }
+                std::vector<float> L, R;
+                for (int n : { 0, 127, 24, 108, 60, 96 })
+                {
+                    mpc::MidiEvent pb; pb.size = 3; pb.data[0] = 0xE0; pb.data[1] = 0x7F; pb.data[2] = (uint8_t)(n & 1 ? 0x7F : 0x00);
+                    h.run(L, R, (int)(0.3 * h.sr), { mpc::MidiEvent::noteOn(0, n, n & 2 ? 127 : 1, 0), pb });
+                }
+                h.run(L, R, (int)(0.3 * h.sr), { mpc::MidiEvent::noteOff(0, 60, 0) });
+                for (size_t i = 0; i < L.size(); ++i) { if (!std::isfinite(L[i]) || !std::isfinite(R[i])) bad = true; peak = std::max({ peak, std::fabs(L[i]) * 15.85f, std::fabs(R[i]) * 15.85f }); }
+            }
+            // and the oscillator alone at random settings (its output stays near the original's +-1)
+            mpc::dsp::Xorshift32 rr(77);
+            excite::MorphOsc o; o.setSampleRate(48000.0); o.reset(0.0f);
+            for (int i = 0; i < 480000; ++i)
+            {
+                if (i % 997 == 0) o.setFrequency(20.0f * std::exp2(10.0f * rr.nextFloat()));
+                const float y = o.process(3.0f * (float)((i / 3001) % 4) / 3.0f, (i / 1777) % 3 == 0 ? 0.0f : rr.nextFloat(), (i / 2311) % 2 ? rr.nextFloat() : 0.0f, (i / 1301) % 2 ? 1.0f : 0.0f);
+                if (!std::isfinite(y)) bad = true;
+                oscPk = std::max(oscPk, (double)std::fabs(y));
+            }
+            std::snprintf(b, sizeof b, "engine peak %.3f, oscillator peak %.3f%s", peak, oscPk, bad ? " NON-FINITE" : "");
+            check(!bad && peak < kLoudLimit && oscPk < 1.6, "wave: extremes swept by routings stay finite, bounded", b);
+        // ALIASING of the 4x oscillator path at C6 (2093 Hz), the hardest cases: non-harmonic energy re the harmonics.
+        // Measured -35.7 dB worst (sine, all 100 %); the decimators run in the wrong order once gave -28
+        {
+            struct AC { const char* name; float shape, warp, sync, fold; };
+            const AC cases[] = { { "sine all 100", 0, 1, 1, 1 }, { "saw all 100", 2, 1, 1, 1 }, { "saw sync 100", 2, 0, 1, 0 }, { "tri warp 50 sync 70", 1, 0.5f, 0.7f, 0 } };
+            double worst = -300; std::string who;
+            for (const AC& c : cases)
+            {
+                excite::MorphOsc o; o.setSampleRate(48000.0); o.setFrequency(2093.0f);
+                std::vector<float> y; y.reserve(48000 + 65536);
+                for (int i = 0; i < 48000 + 65536; ++i) y.push_back(o.process(c.shape, c.warp, c.sync, c.fold));
+                const double rel = nonHarmonicDb(powerSpec(y, 48000), 2093.0, 48000.0, 19000.0);
+                if (rel > worst) { worst = rel; who = c.name; }
+            }
+            std::snprintf(b, sizeof b, "worst %.1f dB re harmonics (%s)", worst, who.c_str());
+            check(worst < -32.0, "wave: aliasing at C6 stays down", b);
+        }
+        // ATTACK reaches full level AT the time shown (v0.8; it used to get there at 31.9 % of it)
+        {
+            excite::DADSR env; env.setSampleRate(48000.0); env.set(0.0f, 100.0f, 1000.0f, 1.0f, 100.0f); env.gateOn(true);
+            int n = 0; while (n < 48000 && env.process() < 1.0f) ++n;
+            std::snprintf(b, sizeof b, "100 ms attack: full at %.1f ms", n / 48.0);
+            check(std::fabs(n / 48.0 - 100.0) < 1.0, "envelope: attack time = the time shown", b);
+        }
+        // RETRIGGERED from a level (mono into a ringing note): no faster than ~3 ms back up (a 0.16 ms Amp attack clicked)
+        {
+            excite::DADSR env; env.setSampleRate(48000.0); env.set(0.0f, 0.16f, 300.0f, 1.0f, 300.0f);
+            env.gateOn(true); for (int i = 0; i < 4800; ++i) env.process();
+            env.gateOff(); for (int i = 0; i < 4800; ++i) env.process();          // released: ~0.3 left
+            env.gateOn(true); int n = 0; while (n < 48000 && env.process() < 1.0f) ++n;
+            std::snprintf(b, sizeof b, "0.16 ms attack retriggered from a level: full after %.2f ms", n / 48.0);
+            check(n / 48.0 > 1.5, "envelope: a retrigger from a level does not step up", b);
+        }
+        // a state from before v0.8 (no "EBX" marker) loads with its attack times converted (the same sound); a new
+        // state loads as saved
+        {
+            Host h; h.e.set(E::kEnvAttack, 100.0f); h.e.set(E::laneIndex(1, E::kAmpAttack), 40.0f);
+            std::vector<uint8_t> st = h.e.internalSaveState();
+            // the same state as v0.7 wrote it: no extra state (its u32 length is the last 4 bytes)
+            std::vector<uint8_t> old(st.begin(), st.end() - 8); old.push_back(0); old.push_back(0); old.push_back(0); old.push_back(0);
+            Host a, c;
+            a.e.beginStateLoad(); const bool la = a.e.internalLoadState(st.data(), st.size()); a.e.endStateLoad();
+            c.e.beginStateLoad(); const bool lc = c.e.internalLoadState(old.data(), old.size()); c.e.endStateLoad();
+            const float an = a.e.get(E::kEnvAttack), on = c.e.get(E::kEnvAttack), ob = c.e.get(E::laneIndex(1, E::kAmpAttack));
+            std::snprintf(b, sizeof b, "new state %.2f ms, old state 100 -> %.2f ms, lane B amp 40 -> %.2f ms", an, on, ob);
+            check(la && lc && std::fabs(an - 100.0f) < 0.01f && std::fabs(on - 31.88f) < 0.01f && std::fabs(ob - 12.75f) < 0.01f, "state: older attack times converted on load", b);
+        }
+        // REAL TIME: process() never allocates - notes, a Dynamic unison stack re-sharing, steals, routings, both effects
+        // in every delay mode (with duck and swell), mode switches, filter models switched in, Ext In, both lanes
+        {
+            Host h; h.e.setProgram(findProgram(h.e, "BBD Pad")); h.e.reset();
+            h.e.set(E::kMode, 0.0f); h.e.set(E::laneIndex(1, E::kVoices), 8.0f); h.e.set(E::kUnison, 1.0f);
+            h.e.set(E::kSendCh, 60.0f); h.e.set(E::kSendDl, 60.0f); h.e.set(E::kDlDuck, 40.0f); h.e.set(E::kDlSwell, 0.3f);
+            h.e.set(E::modSrc(0), (float)excite::kSrcLfo1); h.e.set(E::modDst(0), (float)E::kLevel); h.e.set(E::modDep(0), 30.0f);
+            h.e.set(E::kExcExt, 60.0f);
+            const int B = 64;
+            std::vector<float> bl(B), br(B), il(B), ir(B);
+            float* outs[2] = { bl.data(), br.data() }; const float* ins[2] = { il.data(), ir.data() };
+            mpc::MidiEvent ev[4];
+            long allocs = 0; int blocks = 0;
+            g_allocs = 0;
+            for (int blk = 0; blk < 48000 * 6 / B; ++blk, ++blocks)
+            {
+                for (int i = 0; i < B; ++i) il[(size_t)i] = ir[(size_t)i] = 0.3f * std::sin(0.05f * (float)(blk * B + i));
+                int ne = 0;
+                const int k = blk % 40;
+                if (k == 0) ev[ne++] = mpc::MidiEvent::noteOn(0, 36 + (blk / 40) % 30, 100, 3);
+                if (k == 20) ev[ne++] = mpc::MidiEvent::noteOff(0, 36 + (blk / 40 + 27) % 30, 0);
+                if (blk % 700 == 350) { h.e.set(E::kDlMode, (float)((blk / 700) % 4)); h.e.set(E::fm(2), (float)((blk / 700) % 5)); h.e.set(E::kQuality, (float)((blk / 700) & 1)); }
+                mpc::ProcessContext c;
+                c.inputs = ins; c.numInputs = 2; c.outputs = outs; c.numOutputs = 2; c.numFrames = B; c.sampleRate = h.sr;
+                c.midi = ev; c.numMidiEvents = ne;
+                g_countAllocs = true; h.e.process(c); g_countAllocs = false;
+            }
+            allocs = g_allocs;
+#ifdef RENDER_COUNTS_ALLOCS
+            g_allocs = 0; g_countAllocs = true; for (int q = 0; q < 2; ++q) { void* volatile probe = ::operator new(64); ::operator delete(probe); } g_countAllocs = false;   // (direct calls: a new-expression pair may be elided)
+            const bool counts = g_allocs >= 2;                    // (the counter itself works)
+            std::snprintf(b, sizeof b, "%ld allocations in %d blocks of %d%s", allocs, blocks, B, counts ? "" : " - COUNTER BROKEN");
+            check(allocs == 0 && counts, "real time: process() never allocates", b);
+#else
+            (void)allocs; (void)blocks;
+            std::printf("--   real time: process() never allocates (not counted under ASan)\n");
+#endif
+        }
+        // IN-PLACE buffers (the MPC passes the same buffers in and out): Ext In must read the input before the output
+        // is written; the same sound as with separate buffers
+        {
+            std::vector<float> res[2];
+            for (int inPlace = 0; inPlace < 2; ++inPlace)
+            {
+                Host h; h.e.set(E::kExcExt, 100.0f); h.e.set(E::kEnvSustain, 100.0f);
+                const int B = 256;
+                std::vector<float> bl(B), br(B), il(B), ir(B);
+                for (int blk = 0; blk < 100; ++blk)
+                {
+                    for (int i = 0; i < B; ++i) { const float x = 0.4f * (2.0f * std::fmod(110.0f * (float)(blk * B + i) / 48000.0f, 1.0f) - 1.0f); il[(size_t)i] = ir[(size_t)i] = x; }
+                    if (inPlace) { bl = il; br = ir; }
+                    float* outs[2] = { bl.data(), br.data() };
+                    const float* ins[2] = { inPlace ? bl.data() : il.data(), inPlace ? br.data() : ir.data() };
+                    mpc::MidiEvent on = mpc::MidiEvent::noteOn(0, 48, 100, 0);
+                    mpc::ProcessContext c;
+                    c.inputs = ins; c.numInputs = 2; c.outputs = outs; c.numOutputs = 2; c.numFrames = B; c.sampleRate = h.sr;
+                    c.midi = &on; c.numMidiEvents = blk == 0 ? 1 : 0;
+                    h.e.process(c);
+                    res[inPlace].insert(res[inPlace].end(), bl.begin(), bl.end());
+                }
+            }
+            double worst = 0; for (size_t i = 0; i < res[0].size(); ++i) worst = std::max(worst, (double)std::fabs(res[0][i] - res[1][i]));
+            std::snprintf(b, sizeof b, "max difference %.2g (input heard: rms %.3f)", worst, rms(res[0], 0, res[0].size()));
+            check(worst == 0.0 && rms(res[0], 0, res[0].size()) > 1e-3, "in-place buffers: same sound as separate ones", b);
+        }
+        // NULL channels: a host may pass channel arrays holding null pointers (VST2 instruments)
+        {
+            Host h; std::vector<float> bl(256);
+            float* outs[2] = { bl.data(), nullptr }; const float* ins[2] = { nullptr, nullptr };
+            mpc::MidiEvent on = mpc::MidiEvent::noteOn(0, 60, 100, 0);
+            mpc::ProcessContext c;
+            c.inputs = ins; c.numInputs = 2; c.outputs = outs; c.numOutputs = 2; c.numFrames = 256; c.sampleRate = h.sr; c.midi = &on; c.numMidiEvents = 1;
+            for (int k = 0; k < 20; ++k) { h.e.process(c); c.numMidiEvents = 0; }
+            float pk = 0; for (float v : bl) pk = std::max(pk, std::fabs(v));
+            std::snprintf(b, sizeof b, "plays, left peak %.3f", pk);
+            check(pk > 0.0f && std::isfinite(pk), "null channel pointers: no crash", b);
+        }
+        // ENVELOPE DELAY on a card's very first note (bugfix: setEnvTimes must run before gateOn in Voice::noteOn)
+        {
+            Host h;
+            h.e.set(E::kAnalog, 0.0f); h.e.set(E::kHiss, 0.0f); h.e.set(E::kMix, 0.0f);
+            h.e.set(E::kEnvDelay, 22.0f); h.e.set(E::kEnvAttack, 0.1f); h.e.set(E::kEnvSustain, 100.0f);
+            std::vector<float> L, R;
+            h.run(L, R, (int)(0.05 * h.sr), { mpc::MidiEvent::noteOn(0, 60, 127, 0) });
+            const int n20 = (int)(0.020 * h.sr), n25 = (int)(0.025 * h.sr), n45 = (int)(0.045 * h.sr);
+            float pkEarly = 0.0f, pkLate = 0.0f;
+            for (int i = 0; i < n20; ++i) pkEarly = std::max(pkEarly, std::fabs(L[(size_t)i]));
+            for (int i = n25; i < n45; ++i) pkLate = std::max(pkLate, std::fabs(L[(size_t)i]));
+            std::snprintf(b, sizeof b, "0..20 ms peak %.2g, 25..45 ms peak %.3f", pkEarly, pkLate);
+            check(pkEarly < 1e-6f && pkLate > 0.05f, "envelope: delay fires on a card's first note", b);
+        }
+        // XY MORPH: X crossfades lanes A <-> B before sends, Y crossfades exciter 1 <-> 2 on both lanes; 50/50 = unity
+        {
+            auto runXY = [&](float x, float y, bool onlyB, bool onlyEx2) {
+                Host h;
+                h.e.set(E::kAnalog, 0.0f); h.e.set(E::kHiss, 0.0f); h.e.set(E::kMix, 0.0f);
+                h.e.set(E::laneIndex(0, E::kVoices), onlyB ? 0.0f : 4.0f);
+                h.e.set(E::laneIndex(1, E::kVoices), onlyB ? 4.0f : 0.0f);
+                const int l = onlyB ? 1 : 0;
+                h.e.set(E::laneIndex(l, E::kEx2On), 1.0f);
+                h.e.set(E::laneIndex(l, E::kExcLevel), onlyEx2 ? 0.0f : 100.0f);
+                h.e.set(E::laneIndex(l, E::kEx2Level), onlyEx2 ? 100.0f : 0.0f);
+                h.e.set(E::laneIndex(l, E::kEnvSustain), 100.0f); h.e.set(E::laneIndex(l, E::kEnv2Sustain), 100.0f);
+                h.e.set(E::kXyX, x); h.e.set(E::kXyY, y);
+                std::vector<float> L, R;
+                h.run(L, R, (int)(0.06 * h.sr), { mpc::MidiEvent::noteOn(0, 60, 100, 0) });
+                return rms(L, (size_t)(0.01 * h.sr), L.size());
+            };
+            const double aAt0 = runXY(0.0f, 50.0f, false, false), aAt100 = runXY(100.0f, 50.0f, false, false);
+            const double bAt0 = runXY(0.0f, 50.0f, true, false),  bAt100 = runXY(100.0f, 50.0f, true, false);
+            const double e1At100 = runXY(50.0f, 100.0f, false, false), e2At0 = runXY(50.0f, 0.0f, false, true);
+            const double e2At100 = runXY(50.0f, 100.0f, false, true);
+            std::snprintf(b, sizeof b, "A@0=%.3f A@100=%.2g | B@0=%.2g B@100=%.3f | E1@100=%.2g E2@0=%.2g E2@100=%.3f",
+                          aAt0, aAt100, bAt0, bAt100, e1At100, e2At0, e2At100);
+            check(aAt0 > 0.05 && aAt100 < 1e-6 && bAt0 < 1e-6 && bAt100 > 0.05 && e1At100 < 1e-6 && e2At0 < 1e-6 && e2At100 > 0.05,
+                  "XY morph: X crossfades lanes, Y crossfades exciters", b);
+        }
+        // RESONATOR HIGH-NOTE STABILITY (Hollow Reed bugfix: clamped BBD chain & FB TRACK peak-EQ shoulder overshoot)
+        {
+            auto tailAt = [&](float sr, float fb, float fbCut, float relDamp, float resTune, int pol, int note, float waitSec, float* heldOut = nullptr) {
+                Host h(sr);
+                h.e.setProgram(findProgram(h.e, "Hollow Reed")); h.e.reset();
+                h.e.set(E::kMaster, 0.0f); // Reference gain for the absolute self-oscillation and decay thresholds.
+                h.e.set(E::kExcLevel, 70.0f); h.e.set(E::kLevel, -6.0f);   // (the reference the thresholds were set at: the preset's own balancing may move)
+                if (fb >= 0.0f)      h.e.set(E::kFeedback, fb);
+                if (fbCut >= 0.0f)   h.e.set(E::kFbCut, fbCut);
+                if (relDamp >= 0.0f) h.e.set(E::kRelDamp, relDamp);
+                if (resTune > -99.0f) h.e.set(E::kResTune, resTune);
+                if (pol >= 0)        h.e.set(E::kPolarity, (float)pol);
+                std::vector<float> L, R;
+                h.run(L, R, (int)(0.35 * sr), { mpc::MidiEvent::noteOn(0, note, 110, 0) });
+                if (heldOut)
+                {
+                    std::vector<float> hL, hR;
+                    h.run(hL, hR, (int)(1.5 * sr));
+                    float hp = 0.0f;
+                    for (size_t i = hL.size() / 2; i < hL.size(); ++i)
+                        hp = std::max({ hp, std::fabs(hL[i]), std::fabs(hR[i]) });
+                    *heldOut = hp;
+                }
+                L.clear(); R.clear();
+                h.run(L, R, (int)(waitSec * sr), { mpc::MidiEvent::noteOff(0, note, 0) });
+                std::vector<float> tL, tR;
+                h.run(tL, tR, (int)(0.4 * sr));
+                float pk = 0.0f;
+                for (size_t i = 0; i < tL.size(); ++i)
+                    pk = std::max({ pk, std::fabs(tL[i]), std::fabs(tR[i]) });
+                return pk;
+            };
+            float worst = 0.0f;
+            bool decaying = true;
+            for (float sr : { 44100.0f, 48000.0f })
+            {
+                // Stock Hollow Reed on clamped high notes (MIDI 94..103 = A#6..G7 in C4=60)
+                for (int n : { 94, 98, 103 }) worst = std::max(worst, tailAt(sr, -1, -1, -1, -100, -1, n, 3.0f));
+                // resTune +24 brings the clamped zone down to B4..G5
+                for (int n : { 71, 75, 79 })  worst = std::max(worst, tailAt(sr, -1, -1, -1, 24.0f, -1, n, 3.0f));
+                // High feedback + low fbCut + REL DAMP 30% across B4..C7
+                for (int n : { 71, 84, 96 })  worst = std::max(worst, tailAt(sr, 99.5f, 1500.0f, 30.0f, 0.0f, 1, n, 3.0f));
+                // Polarity + clamped top notes
+                for (int n : { 107, 108 })    worst = std::max(worst, tailAt(sr, -1, -1, -1, 0.0f, 0, n, 3.0f));
+                // REL DAMP 0% + fb 99.5%: strictly decays (never stuck) even on clamped MIDI 96
+                const float pk3 = tailAt(sr, 99.5f, 1500.0f, 0.0f, 0.0f, 1, 96, 2.5f);
+                const float pk6 = tailAt(sr, 99.5f, 1500.0f, 0.0f, 0.0f, 1, 96, 5.5f);
+                if (pk6 > 0.002f && pk6 >= 0.7f * pk3) decaying = false;
+            }
+            float heldSelf = 0.0f;
+            const float relSelf = tailAt(44100.0f, 105.0f, -1, 30.0f, 0.0f, 1, 60, 3.0f, &heldSelf);
+            std::snprintf(b, sizeof b, "worst high-note tail %.2g, self-osc held %.3f -> rel %.2g", worst, heldSelf, relSelf);
+            check(worst < 0.005f && decaying && heldSelf > 0.05f && relSelf < 0.002f,
+                  "resonator: no stuck high-note resonance, self-osc still works and decays on release", b);
+        }
+        // v1.0: 16 VOICES PER LANE (32 voice cards total)
+        {
+            Host h;
+            h.e.set(E::laneIndex(0, E::kVoices), 16.0f);
+            h.e.set(E::laneIndex(1, E::kVoices), 16.0f);
+            h.e.set(E::laneIndex(0, E::kEnvSustain), 80.0f);
+            h.e.set(E::laneIndex(1, E::kEnvSustain), 80.0f);
+            std::vector<mpc::MidiEvent> on, off;
+            for (int k = 0; k < 16; ++k) { on.push_back(mpc::MidiEvent::noteOn(0, 48 + k, 100, 0)); off.push_back(mpc::MidiEvent::noteOff(0, 48 + k, 0)); }
+            std::vector<float> L, R;
+            h.run(L, R, (int)(0.1 * h.sr), on);
+            const int active = h.e.activeVoices();
+            bool fin = true; float pk = 0.0f;
+            for (size_t i = 0; i < L.size(); ++i) { fin &= std::isfinite(L[i]) && std::isfinite(R[i]); pk = std::max({ pk, std::fabs(L[i]), std::fabs(R[i]) }); }
+            h.run(L, R, (int)(3.0 * h.sr), off);
+            const int after = h.e.activeVoices();
+            std::snprintf(b, sizeof b, "held %d cards (want 32), peak %.3f, after release %d", active, pk, after);
+            check(active == 32 && fin && pk > 0.05f && after == 0, "voices: 16 per lane (32 cards total) play and sleep cleanly", b);
+        }
+        // v1.0: BBD CHIP LAB (4 chip models, 64..4096 res / 64..1024 ch / 512..8192 dl, compander, clock bleed)
+        {
+            auto runChip = [&](int chip, int st, float comp, float bleed) {
+                Host h; h.e.setProgram(0); h.e.reset();
+                h.e.set(E::kBbdChip, (float)chip); h.e.set(E::kStages, (float)st);
+                h.e.set(E::kBbdComp, comp); h.e.set(E::kBbdBleed, bleed);
+                h.e.set(E::kSendCh, 50.0f); h.e.set(E::kSendDl, 50.0f);
+                h.e.set(E::kChChip, (float)chip); h.e.set(E::kChStages, (float)std::min(st, 4));
+                h.e.set(E::kChComp, comp); h.e.set(E::kChBleed, bleed);
+                h.e.set(E::kDlChip, (float)chip); h.e.set(E::kDlStages, (float)std::min(st, 4));
+                h.e.set(E::kDlComp, comp); h.e.set(E::kDlBleed, bleed);
+                std::vector<float> L, R;
+                h.run(L, R, (int)(0.4 * h.sr), { mpc::MidiEvent::noteOn(0, 48, 100, 0) });
+                h.run(L, R, (int)(0.6 * h.sr), { mpc::MidiEvent::noteOff(0, 48, 0) });
+                bool fin = true; float pk = 0.0f;
+                for (size_t i = 0; i < L.size(); ++i) { fin &= std::isfinite(L[i]) && std::isfinite(R[i]); pk = std::max({ pk, std::fabs(L[i]), std::fabs(R[i]) }); }
+                return std::make_pair(fin, pk);
+            };
+            bool ok = true; float maxPk = 0.0f;
+            for (int c = 0; c < bbd::kNumChips; ++c)
+                for (int st : { 0, 4, 6 })
+                {
+                    auto [f1, p1] = runChip(c, st, 0.0f, 0.0f);
+                    auto [f2, p2] = runChip(c, st, 100.0f, 100.0f);
+                    ok &= f1 && f2 && p1 > 1e-3f && p2 > 1e-3f && p1 <= 1.05f && p2 <= 1.05f;
+                    maxPk = std::max({ maxPk, p1, p2 });
+                }
+            // Verify SAD1024 vs Hi-Fi produces distinct audio, and Compander / Bleed are audible
+            auto renderSig = [&](int chip, int st, float comp, float bleed) {
+                Host h; h.e.set(E::kAnalog, 0.0f); h.e.set(E::kHiss, 0.0f);
+                h.e.set(E::kBbdChip, (float)chip); h.e.set(E::kStages, (float)st);
+                h.e.set(E::kBbdComp, comp); h.e.set(E::kBbdBleed, bleed);
+                std::vector<float> L, R;
+                h.run(L, R, (int)(0.25 * h.sr), { mpc::MidiEvent::noteOn(0, 48, 100, 0) });
+                return L;
+            };
+            auto diffRms = [](const std::vector<float>& a, const std::vector<float>& b) {
+                double s = 0.0; for (size_t i = 0; i < a.size(); ++i) { double d = a[i] - b[i]; s += d * d; }
+                return std::sqrt(s / a.size());
+            };
+            const auto base = renderSig(0, 0, 0.0f, 0.0f);
+            const double dChip  = diffRms(base, renderSig(2, 0, 0.0f, 0.0f));
+            const double dComp  = diffRms(base, renderSig(0, 0, 100.0f, 0.0f));
+            const double dBleed = diffRms(base, renderSig(0, 0, 0.0f, 100.0f));
+            std::snprintf(b, sizeof b, "all chips/stages/comp/bleed finite (maxPk %.3f), diff chip=%.4f comp=%.4f bleed=%.4f",
+                          maxPk, dChip, dComp, dBleed);
+            check(ok && dChip > 1e-3 && dComp > 1e-3 && dBleed > 1e-4,
+                  "BBD chip lab: 4 chips, 64..8192 stages, compander, clock bleed", b);
+        }
+        }
+        std::printf("%d failures\n", fails);
+        return fails ? 1 : 0;
+    }
+    return kNotMine;
+}
