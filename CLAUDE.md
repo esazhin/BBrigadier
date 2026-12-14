@@ -451,6 +451,8 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   Preset 43 Sampled Piano = Hammer Piano with the piano hit (80 ms, his slice-test choice) instead of the hammer,
   level-matched. Mix 0 = bit-identical (all presets). `render chord` takes SET=id=value,... ; `regress` checks block
   size / edges / allocation with samples. VST3 bundles + the Windows zip carry Content/Samples.
+  VERDICT (Eugene 2026-12-13): "sample is working awesome" - the one piano hit through the resonator gives very
+  believable, tasty, piano-flavoured sounds. Real recorded hits are worth more than synthetic ones: collect more.
 - PRESET GAIN STAGING (2026-12-13, Eugene's rules): FACTORY PRESETS KEEP MASTER AT 0 (Level Out does the balancing;
   "+4.8 master with -9 level out makes no sense"). Per lane the louder BLENDER side (EXC 1 / EXC 2) is at 100 % and the
   other in proportion; then both used lanes' Level Out moved by one delta until the preset measures EXACTLY the
