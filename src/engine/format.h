@@ -22,6 +22,8 @@ inline bool ExciteBBD::formatValue(int index, float v, std::string& out)
         if (st == 0) out = "0 st"; else { std::snprintf(b, sizeof b, "%+d st", st); out = b; }
         return true;
     }
+    if (index < 2 * kLaneParams && (index % kLaneParams == kSmpLen || index % kLaneParams == kSmp2Len) && v >= 1999.5f)
+    {   out = "Full"; return true; }   // SAMPLE LENGTH at the top: to the end of the file
     if (index == kSplitFade)
     {
         const int n = (int)std::lround(v);

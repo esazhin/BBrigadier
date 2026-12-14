@@ -50,6 +50,18 @@ inline void ExciteBBD::fillLane(excite::LaneSet& s, const float* p)
     s.stiff = g(kStiff) * 0.01f; s.bright = g(kBright) * 0.01f;
     s.ham.mix = g(kHamMix) * 0.01f; s.ham.hard = g(kHamHard) * 0.01f; s.ham.mass = g(kHamMass) * 0.01f;
     s.ham.pos = g(kHamPos) * 0.01f; s.ham.thud = g(kHamThud) * 0.01f; s.ham.thudHz = g(kHamThudHz);
+    for (int x = 0; x < 2; ++x)
+    {   // SAMPLE exciter: the file by its index in the bank (none: off)
+        const int o = x * (kSmp2Mix - kSmpMix);
+        excite::SmpSet& m = s.smp[x];
+        const auto& bank = excite::sampleBank().s;
+        const int fi = gi(kSmpFile + o);
+        m.data = fi >= 0 && fi < (int)bank.size() ? &bank[(size_t)fi] : nullptr;
+        m.mix = m.data ? g(kSmpMix + o) * 0.01f : 0.0f;
+        m.start = g(kSmpStart + o) * 0.01f;
+        m.len = g(kSmpLen + o) >= 1999.5f ? -1.0f : g(kSmpLen + o) * 0.001f;
+        m.key = g(kSmpKey + o) * 0.01f; m.tune = g(kSmpTune + o);
+    }
     s.hiss = g(kHiss) * 0.01f; s.relDamp = g(kRelDamp) * 0.01f;
     s.fbCut = g(kFbCut); s.drive = g(kDrive) * 0.01f;
     s.mix = g(kMix) * 0.01f; s.pan = g(kPan) * 0.01f; s.level = mpc::dsp::dbToGain(g(kLevel));

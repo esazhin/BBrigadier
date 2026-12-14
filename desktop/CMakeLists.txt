@@ -147,11 +147,13 @@ target_add_vst3_wrapper(
 )
 bbrigadier_apply_link_flags(bbrigadier_vst3)
 
-# Copy factory presets into <bundle>/Contents/Resources/Content/Presets (both Linux and Windows VST3 bundles)
+# Copy factory presets and samples into <bundle>/Contents/Resources/Content/Presets | Samples (both Linux and Windows VST3 bundles)
 add_custom_target(bbrigadier_presets
     DEPENDS bbrigadier_vst3
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources/Content/Presets"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_ROOT}/Content/Presets" "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources/Content/Presets"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources/Content/Samples"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_ROOT}/Content/Samples" "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources/Content/Samples"
     COMMENT "Copying factory presets into BBrigadier.vst3 bundle Resources"
 )
 

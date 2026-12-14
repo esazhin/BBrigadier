@@ -221,6 +221,8 @@ inline void Ui::drawCtl(cairo_t* cr, size_t c)
                 }
                 else if (t.rfind("EXCITER ", 0) == 0 && lab.rfind("Grain ", 0) == 0)   // the GRAIN tab says it (Eugene)
                     lab = lab.substr(lab.rfind("Grain 2 ", 0) == 0 ? 8 : 6);
+                else if (t.rfind("EXCITER ", 0) == 0 && lab.rfind("Sample ", 0) == 0)  // ... and the SAMPLE tab
+                    lab = lab.substr(lab.rfind("Sample 2 ", 0) == 0 ? 9 : 7);
                 else if (t == "CHORUS OUT" && lab.rfind("Chorus>", 0) == 0) lab = lab.substr(7);
                 else if (t == "DELAY OUT"  && lab.rfind("Delay>",  0) == 0) lab = lab.substr(6);
                 else if ((t == "LANE A SENDS" || t == "LANE B SENDS") && lab.size() > 5 && lab.compare(lab.size() - 5, 5, " Send") == 0)

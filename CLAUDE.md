@@ -429,9 +429,21 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   BLENDER meter now includes it. Routing it through that chain: Eugene undecided.
 - DRUM RESONATOR - EXT IN IS ALWAYS THE LAST FACTORY PRESET (Eugene: the external-input example): file 99 ...; new
   presets take numbers below it.
-- SAMPLE EXCITER (planned, Eugene's design): a generic WAV exciter
-  = EXT IN fed from preloaded files (not "impact"); test with a slice of his piano: he preferred an 80 ms slice (vs 40 /
-  120) -> default length ~80 ms. `render` takes EXTWAV=<raw float32 mono> as the audio input from frame 0.
+- SAMPLE EXCITER (v1.1, 2026-12-13, Eugene's design "EXT IN with pre-loaded samples"): src/voice/sample_player.h.
+  Lane params appended after kHamThudHz, per exciter: kSmpMix, kSmpFile, kSmpStart, kSmpLen, kSmpKey, kSmpTune, then
+  kSmp2Mix.. ("smpmix".."smptune", "smp2mix"..; names "Sample [2] X": the EXCITER boxes drop the prefix; SAMPLE tab on
+  both exciters). kMaxLaneParams 224 -> 256 (routing-target range; states store plain values, so they load).
+  The sample replaces the oscillator / noise by MIX, BEFORE EXT IN, the exciter's envelope, filter and grain. FILE is a
+  choice param listing the bank's names (built in the constructor: the list can differ per install; a preset stores the
+  INDEX - files sort by name, factory ones numbered). Bank = every .wav in presetfile::findSampleFolder (Content/Samples;
+  the installed CLAP via ~/.local/share/BBrigadier/Presets/../Samples), read once per process (call_once), mono, max
+  20 s / 128 files, leading silence trimmed (0.1 % of peak, keeps 1 ms). ROOT KEY: a note name ending the file name
+  ("Piano Hit C2"), else C4; KEY 0 = fixed pitch, 100 % = tracks (bend / drift / unison included). LENGTH 5..2000 ms in
+  the file's own time (the top = "Full"); START 0..100 %; Hermite read, 0.5 ms fade in when starting inside, <= 4 ms out.
+  Factory samples: 01 = Eugene's own piano hit (C2, from ~/Documents); 02..09 synthetic (tools/make_samples.py).
+  Preset 43 Sampled Piano = Hammer Piano with the piano hit (80 ms, his slice-test choice) instead of the hammer,
+  level-matched. Mix 0 = bit-identical (all presets). `render chord` takes SET=id=value,... ; `regress` checks block
+  size / edges / allocation with samples. VST3 bundles + the Windows zip carry Content/Samples.
 - PRESET GAIN STAGING (2026-12-13, Eugene's rules): FACTORY PRESETS KEEP MASTER AT 0 (Level Out does the balancing;
   "+4.8 master with -9 level out makes no sense"). Per lane the louder BLENDER side (EXC 1 / EXC 2) is at 100 % and the
   other in proportion; then both used lanes' Level Out moved by one delta until the preset measures EXACTLY the

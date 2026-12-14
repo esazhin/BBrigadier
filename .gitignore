@@ -10,6 +10,7 @@ tools/build/
 # Scratch renders & audio test outputs
 renders/
 *.wav
+!Content/Samples/*.wav
 
 # Python / editor / OS
 __pycache__/

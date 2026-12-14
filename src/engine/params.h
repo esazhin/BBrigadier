@@ -272,4 +272,24 @@ inline void ExciteBBD::addLaneParams(int l)
     P_(floatParam ("hampos",  "Strike Pos",  2.0f, 50.0f, 12.5f, "%", 1));   // of the string from its end
     P_(floatParam ("hamthud", "Thud",        0.0f, 100.0f, 0.0f, "%", 0));
     P_(logParam   ("hamthz",  "Thud Pitch",  25.0f, 400.0f, 80.0f, "Hz", 0));
+    // SAMPLE exciter (Eugene 2026-12-13): the FILE list is the sample folder's .wav files, read once (voice/sample_player.h)
+    {
+        std::vector<std::string> names;
+        for (const auto& d : excite::sampleBank().s) names.push_back(d.name);
+        if (names.empty()) names.push_back("(no samples)");
+        for (int x = 0; x < 2; ++x)
+        {
+            const char* sid[] = { "smpmix", "smpfile", "smpstart", "smplen", "smpkey", "smptune" };
+            const char* sid2[] = { "smp2mix", "smp2file", "smp2start", "smp2len", "smp2key", "smp2tune" };
+            const char* nm[] = { "Sample Mix", "Sample File", "Sample Start", "Sample Length", "Sample Key", "Sample Tune" };
+            const char* nm2[] = { "Sample 2 Mix", "Sample 2 File", "Sample 2 Start", "Sample 2 Length", "Sample 2 Key", "Sample 2 Tune" };
+            const char* const* id = x ? sid2 : sid; const char* const* n = x ? nm2 : nm;
+            P_(floatParam (id[0], n[0], 0.0f, 100.0f, 0.0f, "%", 0));      // 0 = the oscillator / noise, 100 = only the sample
+            P_(choiceParam(id[1], n[1], names, 0));
+            P_(floatParam (id[2], n[2], 0.0f, 100.0f, 0.0f, "%", 1));      // where in the file it starts
+            P_(logParam   (id[3], n[3], 5.0f, 2000.0f, 80.0f, "ms", 0));   // the top = "Full" (to the end of the file)
+            P_(floatParam (id[4], n[4], 0.0f, 100.0f, 100.0f, "%", 0));    // 0 = fixed pitch, 100 = follows the keys (C4 = as recorded)
+            P_(floatParam (id[5], n[5], -24.0f, 24.0f, 0.0f, "st", 1));
+        }
+    }
 }

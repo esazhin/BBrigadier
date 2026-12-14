@@ -32,10 +32,11 @@ if [ "${1:-}" = "dist" ]; then
   VER="1.0.0"
   STAGE=$(mktemp -d)
   trap 'rm -rf "$STAGE"' EXIT
-  mkdir -p "$STAGE/Content/Presets" "$STAGE/Licenses"
+  mkdir -p "$STAGE/Content/Presets" "$STAGE/Content/Samples" "$STAGE/Licenses"
   cp -a "$B/out/VST3/BBrigadier.vst3" "$STAGE/"
   cp -a "$CLAP_BIN" "$STAGE/"
   cp -a "$R/Content/Presets/." "$STAGE/Content/Presets/"
+  cp -a "$R/Content/Samples/." "$STAGE/Content/Samples/"
   cp "$R/LICENSE-bbd.txt" "$STAGE/Licenses/LICENSE-bbd.txt"
   cp "$R/external/clap-wrapper/LICENSE" "$STAGE/Licenses/LICENSE-clap-wrapper.txt"
   cp "$R/external/clap/LICENSE" "$STAGE/Licenses/LICENSE-CLAP.txt"
@@ -53,13 +54,15 @@ BBrigadier 1.0.0 (Windows x86_64 - VST3 & CLAP)
 Installation:
   VST3: Copy the entire "BBrigadier.vst3" folder to:
         C:\Program Files\Common Files\VST3\
-        (Factory presets are bundled inside BBrigadier.vst3\Contents\Resources\Content\Presets.)
+        (Factory presets and samples are bundled inside BBrigadier.vst3\Contents\Resources\Content.)
 
   CLAP: Copy "BBrigadier.clap" to:
         C:\Program Files\Common Files\CLAP\
-        and copy "Content\Presets" to:
-        %APPDATA%\BBrigadier\Presets
-        (or place Content\Presets next to BBrigadier.clap).
+        and copy "Content\Presets" and "Content\Samples" to:
+        %APPDATA%\BBrigadier\Presets and %APPDATA%\BBrigadier\Samples
+        (or place the Content folder next to BBrigadier.clap).
+  Your own samples: .wav files in the Samples folder (sorted by name; a note name at the end of
+  the file name, e.g. "My Hit C3.wav", is the pitch it was recorded at - else C4).
 
 Licence:
   This binary distribution includes GPL-3.0 filter/reverb components (Surge sst-filters /

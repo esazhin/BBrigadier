@@ -90,6 +90,8 @@ public:
         kAmpTube, kAmpDrive, kTubePres, kTubeSag,                      // (v1.0) per-lane power amp / Edison filament + Presence / Sag
         kStiff, kBright,                                               // (v1.1) RESONATOR stiffness (dispersion) / brightness (treble give-back)
         kHamMix, kHamHard, kHamMass, kHamPos, kHamThud, kHamThudHz,    // (v1.1) EXCITER 1 HAMMER (voice.h HamSet)
+        kSmpMix, kSmpFile, kSmpStart, kSmpLen, kSmpKey, kSmpTune,      // (v1.1) EXCITER 1 SAMPLE (voice/sample_player.h)
+        kSmp2Mix, kSmp2File, kSmp2Start, kSmp2Len, kSmp2Key, kSmp2Tune, // (v1.1) EXCITER 2 SAMPLE
         kLaneParams
     };
     // filter x (0 exciter 1, 1 exciter 2, 2 output): its parameter i (excite::FltParam), and its MODEL

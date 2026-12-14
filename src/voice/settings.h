@@ -72,10 +72,17 @@ inline float xyWeight(float v, int side)
 // fraction of the loop (1/8: the 8th harmonic missing); thud = a low body knock driven by the hammer force, thudHz its pitch
 struct HamSet { float mix = 0, hard = 0.3f, mass = 0.4f, pos = 0.125f, thud = 0, thudHz = 80; };
 
+// SAMPLE exciter (voice/sample_player.h): mix 0 = off (bit-identical); data = the bank's file (null: none); start 0..1 of
+// the file; len seconds of the file's own time (< 0: to the end); key 0 = fixed pitch .. 1 = tracks the keyboard (C4 =
+// the file's own pitch); tune semitones
+struct SampleData;
+struct SmpSet { float mix = 0, start = 0, len = 0.08f, key = 1, tune = 0; const SampleData* data = nullptr; };
+
 struct LaneSet
 {
     ExcSet ex[2];
     GrainSet gr[2];
+    SmpSet smp[2];                                           // EXCITER 1 / 2 SAMPLE
     HamSet ham;                                          // EXCITER 1 / 2 GRAIN
     AmpSet amp;
     FltSet flt[3];                                           // exciter 1, exciter 2, output
@@ -105,7 +112,7 @@ struct LaneSet
 };
 
 // ---- modulation: routings (source -> lane parameter, depth in that parameter's normalised range) ---------------------
-constexpr int kModSlots = 16, kMaxLaneParams = 224;
+constexpr int kModSlots = 16, kMaxLaneParams = 256;   // (224 until the SAMPLE exciter; states store plain values)
 inline const char* const kModSrcNames[] = { "Off", "LFO 1", "LFO 2", "Env 1", "Env 2", "Velocity", "Key", "Mod Wheel", "Aftertouch", "Random" };
 constexpr int kNumModSrc = 10;
 enum ModSrc { kSrcOff, kSrcLfo1, kSrcLfo2, kSrcEnv1, kSrcEnv2, kSrcVel, kSrcKey, kSrcWheel, kSrcAt, kSrcRnd };

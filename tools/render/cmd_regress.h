@@ -82,6 +82,35 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             std::snprintf(b, sizeof b, "max difference %.2g", worst);
             check(worst < 1e-5, withMod ? "block size: same sound (with routings)" : "block size: same sound (no routings)", b);
         }
+        // 1a. SAMPLE exciter (needs Content/Samples): block size invariant, it sounds, and the edges are safe - a start at
+        //     the very end, the shortest length, a note pitched far up (the read never passes the file) - all finite
+        if (!excite::sampleBank().s.empty())
+        {
+            std::vector<float> ref; double worst = 0, energy = 0; bool finite = true;
+            for (int B : { 128, 16, 37, 1000, 4096 })
+            {
+                Host h; h.e.setProgram(0); h.e.reset(); h.e.set(E::kAnalog, 0.0f); h.e.set(E::kEnvSustain, 80.0f);
+                h.e.set(E::kSmpMix, 100.0f); h.e.set(E::kSmpLen, 2000.0f); h.e.set(E::kSmpKey, 50.0f); h.e.set(E::kSmpTune, 7.0f);
+                h.e.set(E::kEx2On, 1.0f); h.e.set(E::kSmp2Mix, 70.0f); h.e.set(E::kSmp2Start, 30.0f); h.e.set(E::kSmp2Len, 40.0f);
+                std::vector<float> L, R;
+                h.runB(L, R, 48000, B, { mpc::MidiEvent::noteOn(0, 48, 127, 5), mpc::MidiEvent::noteOn(0, 55, 127, 700), mpc::MidiEvent::noteOff(0, 48, 30000) });
+                if (ref.empty()) { ref = L; for (float v : L) energy += (double)v * v; }
+                for (size_t i = 0; i < L.size(); ++i) worst = std::max(worst, (double)std::fabs(L[i] - ref[i]));
+            }
+            for (int edge = 0; edge < 3; ++edge)
+            {
+                Host h; h.e.setProgram(0); h.e.reset(); h.e.set(E::kSmpMix, 100.0f);
+                if (edge == 0) h.e.set(E::kSmpStart, 100.0f);
+                if (edge == 1) { h.e.set(E::kSmpStart, 99.9f); h.e.set(E::kSmpLen, 5.0f); }
+                if (edge == 2) { h.e.set(E::kSmpLen, 2000.0f); h.e.set(E::kSmpTune, 24.0f); }
+                std::vector<float> L, R;
+                h.runB(L, R, 24000, 128, { mpc::MidiEvent::noteOn(0, 120, 127, 0), mpc::MidiEvent::noteOn(0, 24, 127, 0) });
+                for (float v : L) finite = finite && std::isfinite(v);
+            }
+            std::snprintf(b, sizeof b, "max difference %.2g, energy %.3g, edges %s", worst, energy, finite ? "finite" : "NOT FINITE");
+            check(worst < 1e-5 && energy > 1.0 && finite, "sample exciter: same at any block size, sounds, safe edges", b);
+        }
+        else std::printf("--   sample exciter: no samples found (Content/Samples)\n");
         // 1b. ... also when cards are STOLEN (chirp / clean), a Dynamic unison stack re-shares, mono legato slides: each moves
         //     a card to a new key (pan, overlap gain, stack gain), which used to wait for the next host block. L and R
         {
@@ -459,6 +488,7 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             h.e.set(E::kSendCh, 60.0f); h.e.set(E::kSendDl, 60.0f); h.e.set(E::kDlDuck, 40.0f); h.e.set(E::kDlSwell, 0.3f);
             h.e.set(E::modSrc(0), (float)excite::kSrcLfo1); h.e.set(E::modDst(0), (float)E::kLevel); h.e.set(E::modDep(0), 30.0f);
             h.e.set(E::kExcExt, 60.0f);
+            h.e.set(E::kSmpMix, 60.0f); h.e.set(E::kSmpLen, 2000.0f); h.e.set(E::kSmp2Mix, 40.0f);   // (SAMPLE: it allocates nothing either)
             const int B = 64;
             std::vector<float> bl(B), br(B), il(B), ir(B);
             float* outs[2] = { bl.data(), br.data() }; const float* ins[2] = { il.data(), ir.data() };

@@ -12,6 +12,7 @@
 #include "voice/granulator.h"
 #include "voice/stiffness.h"
 #include "voice/hammer.h"
+#include "voice/sample_player.h"
 #include <complex>
 #include <memory>
 #include <mutex>
@@ -166,6 +167,7 @@ public:
         velGain_[0] = 1.0f - s.ex[0].vel + s.ex[0].vel * (float)vel / 127.0f;
         velGain_[1] = 1.0f - s.ex[1].vel + s.ex[1].vel * (float)vel / 127.0f;
         if (s.ham.mix > 0.0f) ham_.start(s.ham, vel);                 // HAMMER: struck at note on
+        for (int k = 0; k < 2; ++k) { if (s.smp[k].mix > 0.0f) smp_[k].start(s.smp[k]); else smp_[k].stop(); }   // SAMPLE: from its start
         ampVel_ = 1.0f - s.amp.vel + s.amp.vel * (float)vel / 127.0f;
         if (pitchNow_ < 0.0f || !active_ || s.glideMs <= 0.5f) pitchNow_ = target_;    // glide only from a sounding pitch
         if (!active_)
@@ -422,6 +424,9 @@ private:
         const float half = 0.005f * s.detune * ((card_ & 1) ? 1.0f : -1.0f);
         for (int k = 0; k < 2; ++k)
             osc_[k].setFrequency(mpc::dsp::midiToHz(common + s.ex[k].tune + 0.04f * a * tol_[kTVco0 + k] + 0.01f * a * (vcoW_[k] + vcoJ_[k]) - half));
+        for (int k = 0; k < 2; ++k)   // SAMPLE: the file's ROOT key (its name, else C4) = as recorded; KEY scales the keyboard's span (bend / glide / drift / unison included)
+            if (s.smp[k].mix > 0.0f)
+                smp_[k].setRate(smp_[k].fileRate() / sr_ * std::exp2((double)(s.smp[k].key * (common - smp_[k].root()) + s.smp[k].tune - half) / 12.0));
         const float resNote = common + s.resTune + 0.03f * a * tol_[kTClock] + 0.01f * a * (vcoW_[2] + vcoJ_[2]) + half
                             + lfo * s.lfoPitch * 0.01f + s.envPitch * envLevel_[0];
         inLp_.set(mpc::clamp(s.inCut * std::exp2(0.12f * a * tol_[kTInCut]), 20.0f, 0.45f * (float)sr_), 0.0f);
@@ -613,6 +618,8 @@ private:
             nPh_[k] += e.nrate / (float)sr_;
             if (nPh_[k] >= 1.0f) { nPh_[k] -= std::floor(nPh_[k]); nHold_[k] = rng_.nextBipolar(); }
             float src = (1.0f - e.noise) * vco + e.noise * nHold_[k] * 1.2f;
+            // SAMPLE: crossfades the oscillator / noise out (100 % = the file alone), before EXT IN, the envelope and filter
+            if (s.smp[k].mix > 0.0f) src += s.smp[k].mix * (smp_[k].tick() - src);
             // EXT IN: up to 50 % the audio input is added (full level at 50 %); from there the oscillator / noise fade
             // out instead, so 100 % = the input alone
             if (k == 0 && s.ext > 0.0f) src = src * std::min(1.0f, 2.0f - 2.0f * s.ext) + extIn * std::min(1.0f, 2.0f * s.ext);
@@ -730,6 +737,7 @@ private:
     mpc::dsp::DCBlocker dc_;
     static constexpr int kApN = StiffTable::kN;
     const StiffTable* stiffTab_ = nullptr;
+    SamplePlayer smp_[2];
     Hammer ham_; float hamY_ = 0.0f, hamDirect_ = 0.0f; double hamPos_ = 0.0;
     bool shOn_ = false; double shF0_ = -1.0, shDb_ = 0.0; float shB_ = -1.0f, shG_ = -1.0f;
     mpc::dsp::BiquadCoeffs shC_; mpc::dsp::Biquad shelf_;

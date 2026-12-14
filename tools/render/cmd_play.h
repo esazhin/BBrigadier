@@ -94,6 +94,21 @@ static int cmdPlay(const std::string& cmd, int argc, char** argv)
     {   // chord <program> <out.wav> <notes...>: held 4 s (HOLD=s, VEL=velocity) together, then 2 s release
         Host h(std::getenv("SR") ? std::atof(std::getenv("SR")) : 48000.0);   // SR=sample rate (default 48000)
         h.e.setProgram(findProgram(h.e, argv[2])); h.e.reset();
+        if (const char* set = std::getenv("SET"))   // SET=id=value,id=value: plain values by parameter id (b_ = lane B)
+        {
+            std::string all = set; size_t p0 = 0;
+            while (p0 < all.size())
+            {
+                size_t c = all.find(',', p0); if (c == std::string::npos) c = all.size();
+                const std::string kv = all.substr(p0, c - p0); const size_t eq = kv.find('=');
+                bool found = false;
+                if (eq != std::string::npos)
+                    for (int i = 0; i < h.e.numParams(); ++i)
+                        if (h.e.param(i).id == kv.substr(0, eq)) { h.e.set(i, (float)std::atof(kv.c_str() + eq + 1)); found = true; break; }
+                if (!found) std::fprintf(stderr, "SET: no parameter %s\n", kv.c_str());
+                p0 = c + 1;
+            }
+        }
         std::vector<mpc::MidiEvent> on, off;
         const int vel = std::getenv("VEL") ? std::atoi(std::getenv("VEL")) : 100;   // VEL=1..127 (default 100)
         for (int k = 4; k < argc; ++k) { on.push_back(mpc::MidiEvent::noteOn(0, std::atoi(argv[k]), vel, 0)); off.push_back(mpc::MidiEvent::noteOff(0, std::atoi(argv[k]), 0)); }
