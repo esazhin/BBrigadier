@@ -284,6 +284,43 @@ static int cmdVoice(const std::string& cmd, int argc, char** argv)
             }
         return 0;
     }
+    if (cmd == "relcurve")
+    {   // REL DAMP decay CURVE: level after note off (dB vs the last 50 ms held) at fixed times, vs the knob's T60 claim
+        // (a true T60 is a straight line in dB: -60 x t / T60). usage: relcurve [preset] [note] [fb]
+        using E = ExciteBBD;
+        const char* prog = argc > 2 ? argv[2] : "Init Pluck";
+        const int note = argc > 3 ? std::atoi(argv[3]) : 48;
+        const float fb = argc > 4 ? (float)std::atof(argv[4]) : -1.0f;
+        const double ts[] = { 0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 5.0 };
+        std::printf("%s note %d%s: dB after note off at", prog, note, fb >= 0 ? " (fb set)" : "");
+        for (double t : ts) std::printf(" %6.0fms", t * 1000);
+        std::printf("\n");
+        for (float d : { 0.0f, 1.0f, 5.0f, 10.0f, 20.0f, 30.0f, 50.0f, 70.0f })
+        {
+            Host h; h.e.setProgram(findProgram(h.e, prog)); h.e.reset(); h.e.set(E::kRelDamp, d);
+            if (fb >= 0) h.e.set(E::kFeedback, fb);
+            std::vector<float> L, R;
+            h.run(L, R, (int)(1.0 * h.sr), { mpc::MidiEvent::noteOn(0, (uint8_t)note, 100, 0) });
+            const size_t off = L.size();
+            h.run(L, R, (int)(5.2 * h.sr), { mpc::MidiEvent::noteOff(0, (uint8_t)note, 0) });
+            const int w = (int)(0.05 * h.sr);
+            if (std::getenv("F0ONLY"))
+            {   // only the fundamental (RBJ band-pass, Q 8, both channels): the harmonics die faster than f0 by nature
+                const double f0 = 440.0 * std::pow(2.0, (note - 69) / 12.0), wc = 2 * 3.14159265358979 * f0 / h.sr, al = std::sin(wc) / 16;
+                const double b0 = al / (1 + al), a1 = -2 * std::cos(wc) / (1 + al), a2 = (1 - al) / (1 + al);
+                for (auto* v : { &L, &R }) { double x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+                    for (auto& x : *v) { const double y = b0 * x - b0 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; x = (float)y; } }
+            }
+            auto pw = [&](size_t i) { double a = 0; for (int k = 0; k < w; ++k) a += L[i + k] * L[i + k] + R[i + k] * R[i + k]; return 10 * std::log10(a / w + 1e-20); };
+            const double ref = pw(off - w);
+            std::printf("  rel damp %3.0f%% (T60 %5.0f ms):", d, d > 0 ? 4000.0 * std::pow(0.01, d / 100.0) : 0.0);
+            for (double t : ts) std::printf(" %8.1f", pw(off + (size_t)(t * h.sr) - w / 2) - ref);
+            size_t cut = off; double last = 0;   // where the tail stops dead (the card sleeps), and its level just before
+            for (size_t i = off; i + w < L.size(); i += w / 5) { const double db = pw(i) - ref; if (db < -140) { cut = i; break; } last = db; }
+            std::printf("   | held %5.1f dBFS, stops at %5.0f ms from %6.1f dB\n", ref, cut > off ? (cut - off) * 1000.0 / h.sr : -1.0, last);
+        }
+        return 0;
+    }
     if (cmd == "aftertouch")
     {   // AFTERTOUCH -> CUTOFF 1 (base 500 Hz, depth 50 %): channel pressure and polyphonic aftertouch must both move it
         using E = ExciteBBD;

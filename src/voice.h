@@ -584,7 +584,10 @@ private:
         if (!gate_ && s.relDamp > 0.0f)
         {
             const double t60 = 4.0 * std::pow(0.01, (double)s.relDamp);
-            gNow = std::min(gNow, (float)std::pow(10.0, -3.0 * eqPeriod / t60));
+            // (the T60 is the WHOLE loop's: the loop filters' own loss at f0, after the FB TRACK give-back, is already
+            // part of every pass, so the flat gain only makes up the rest - else long times decayed up to ~30 % faster)
+            const double netLoss = std::min(1.0, (clamped || eqDb < 0.05f) ? loss : loss * std::pow(10.0, eqDb / 20.0));
+            gNow = std::min(gNow, (float)(std::pow(10.0, -3.0 * eqPeriod / t60) / netLoss));
             muteK_ = (float)std::pow(10.0, -3.0 / (t60 * sr_));
         }
         fbStep_ = (gNow - fbNow_) / 16.0f;
@@ -633,6 +636,7 @@ private:
             hamDirect_ = s.ham.mix * w0 * s.ex[0].level * ham_.tick(hamY_, hamPos_);
             exc += hamDirect_;
             if (s.ham.thud > 0.0f) { thud = ham_.thud(s.ham.thud * s.ham.mix); exc += 0.5f * thud; }   // (it drives the string too)
+            mPk_[0] = std::max(mPk_[0], std::fabs(hamDirect_ + 0.5f * thud));   // (the BLENDER meter: the hammer is exciter 1's source)
         }
         // HEAT: mid-band analog-style saturation (around COLOR): the band pushed up and bent (a little asymmetric:
         // even harmonics), the rest untouched

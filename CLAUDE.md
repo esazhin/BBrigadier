@@ -415,7 +415,21 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   presets 40 Layer Keys, 41 Layer Keys Bright (+ Hammer Piano's overtones), 42 Bell Keys (+ Church Bells' attack: a
   folded sine +19 st +37 ct through a 15 ms filter-envelope flash on lane A exciter 2; onset -10 -> -4 dB at 0 ms).
   Measured attacks: piano level holds ~80 ms, brightness 1.7 -> 0.8 kHz over 600 ms; Church Bells flashes 6-7 kHz for
-  5-10 ms; short Hollow Reed notes drop 15 dB by 300 ms. SAMPLE EXCITER (planned, Eugene's design): a generic WAV exciter
+  5-10 ms; short Hollow Reed notes drop 15 dB by 300 ms. Eugene's 42 Belle's Keys (made in Bitwig, bells + keys blended)
+  replaced Bell Keys / Church Keys / Church Keys Hammer (removed 2026-12-13).
+  Bitwig presets: <Bitwig library>/Presets/BBrigadier/*.bwpreset (on D: Music/Bitwig Studio Linux/Library) = a zip;
+  its plugin-states/*.clap-preset is "clap" + id, then our CLAP state from "MPCP" (+ 1 program byte): wrap it as an
+  .mdpreset JSON (state.data base64) and run `render mdpreset`.
+- REL DAMP T60 = THE WHOLE LOOP (2026-12-13, Eugene: long damp times faded too fast): the flat gain used to take the
+  full T60 loss per pass ON TOP of the loop filters' own loss at f0 (after the FB TRACK give-back); it now divides that
+  out. `render relcurve [preset] [note] [fb]` prints dB after note off at fixed times (F0ONLY=1: the fundamental alone)
+  and where the tail stops (the card sleeps ~-60..-80 dB below the held level). REL DAMP only SHORTENS: below the
+  loop's own release (fb, FB TRACK; after note off the gain is capped at 0.999) small values do nothing.
+  The HAMMER is not in exciter 1's envelope / filter / grain chain (only its level and BLENDER weight); exciter 1's
+  BLENDER meter now includes it. Routing it through that chain: Eugene undecided.
+- DRUM RESONATOR - EXT IN IS ALWAYS THE LAST FACTORY PRESET (Eugene: the external-input example): file 99 ...; new
+  presets take numbers below it.
+- SAMPLE EXCITER (planned, Eugene's design): a generic WAV exciter
   = EXT IN fed from preloaded files (not "impact"); test with a slice of his piano: he preferred an 80 ms slice (vs 40 /
   120) -> default length ~80 ms. `render` takes EXTWAV=<raw float32 mono> as the audio input from frame 0.
 - PRESET GAIN STAGING (2026-12-13, Eugene's rules): FACTORY PRESETS KEEP MASTER AT 0 (Level Out does the balancing;
