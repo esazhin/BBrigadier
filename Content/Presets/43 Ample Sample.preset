@@ -1,5 +1,6 @@
 # BBrigadier preset: "id = value" (plain values); anything not listed = default
 # 2026-12-13 Eugene (Bitwig): the SAMPLE exciter - his piano hit (sample 01) +7.2 st as exciter 1.
+# Level Out -1.0 -> -17.1 dB: level-matched to 39 Hammer Piano (Eugene).
 name = Ample Sample
 exlvl = 100
 erel = 93.8967972
@@ -13,7 +14,7 @@ rdamp = 13.6363611
 fbcut = 20000
 drive = 0
 mix = 100
-level = -1.03099823
+level = -17.084
 voices = 16
 analog = 10
 sendch = 7.72727299

@@ -448,8 +448,8 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   ("Piano Hit C2"), else C4; KEY 0 = fixed pitch, 100 % = tracks (bend / drift / unison included). LENGTH 5..2000 ms in
   the file's own time (the top = "Full"); START 0..100 %; Hermite read, 0.5 ms fade in when starting inside, <= 4 ms out.
   Factory samples: 01 = Eugene's own piano hit (C2, from ~/Documents); 02..09 synthetic (tools/make_samples.py).
-  Preset 43 Sampled Piano = Hammer Piano with the piano hit (80 ms, his slice-test choice) instead of the hammer,
-  level-matched. Mix 0 = bit-identical (all presets). `render chord` takes SET=id=value,... ; `regress` checks block
+  Preset 43 Ample Sample = Eugene's (the piano hit +7.2 st), level-matched to Hammer Piano (Level Out -17.1);
+  it replaced my 43 Sampled Piano. Mix 0 = bit-identical (all presets). `render chord` takes SET=id=value,... ; `regress` checks block
   size / edges / allocation with samples. VST3 bundles + the Windows zip carry Content/Samples.
   VERDICT (Eugene 2026-12-13): "sample is working awesome" - the one piano hit through the resonator gives very
   believable, tasty, piano-flavoured sounds. Real recorded hits are worth more than synthetic ones: collect more.
