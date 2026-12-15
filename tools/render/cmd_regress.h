@@ -721,6 +721,104 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             check(ok && dChip > 1e-3 && dComp > 1e-3 && dBleed > 1e-4,
                   "BBD chip lab: 4 chips, 64..8192 stages, compander, clock bleed", b);
         }
+        // v1.1 review fixes (ultrareview 2026-12-14)
+        // STIFFNESS on a loop with no room (inverted polarity, top notes): the allpass coefficient once left (-1, 0) - an
+        // unstable loop, NaN, a card dead until reset. Then a middle note on the same card must still ring as usual
+        {
+            auto run = [&](bool high) {
+                Host h; h.e.setProgram(0); h.e.reset();
+                h.e.set(E::kVoices, 1.0f); h.e.set(E::kAnalog, 0.0f); h.e.set(E::kStiff, 100.0f); h.e.set(E::kPolarity, 1.0f);
+                h.e.set(E::kFeedback, 95.0f); h.e.set(E::kEnvSustain, 60.0f);
+                std::vector<float> L, R;
+                if (high) for (int n : { 100, 106, 112, 118, 124 }) { h.run(L, R, 6000, { mpc::MidiEvent::noteOn(0, n, 120, 0) }); h.run(L, R, 3000, { mpc::MidiEvent::noteOff(0, n, 0) }); }
+                bool fin = true; float pk = 0; for (size_t i = 0; i < L.size(); ++i) { fin &= std::isfinite(L[i]) && std::isfinite(R[i]); pk = std::max(pk, std::fabs(L[i])); }
+                std::vector<float> m, mr;
+                h.run(m, mr, 24000, { mpc::MidiEvent::noteOn(0, 60, 100, 0) });
+                return std::make_tuple(fin, pk, rms(m, 12000, 24000));
+            };
+            auto [fin, pk, mid] = run(true);
+            auto [f0, p0, ref] = run(false);
+            (void)f0; (void)p0;
+            std::snprintf(b, sizeof b, "high notes peak %.3f%s, middle note after them %.3g vs fresh %.3g", pk, fin ? "" : " NOT FINITE", mid, ref);
+            check(fin && pk < 2.0f && mid > 0.5 * ref && ref > 1e-4, "stiffness: no room = off, never an unstable loop", b);
+        }
+        // REL DAMP on a CLAMPED note (Harpsichord's top notes): it rang on at the held level after note off (the flat gain was
+        // divided by the loop filters' loss at f0, which a clamped loop's real mode does not have)
+        {
+            float worst = -200.0f; char det[160] = "";
+            for (int n : { 103, 108 })
+            {
+                Host h; h.e.setProgram(findProgram(h.e, "Harpsichord")); h.e.reset(); h.e.set(E::kRelDamp, 50.0f);
+                std::vector<float> L, R, T, TR;
+                h.run(L, R, 48000, { mpc::MidiEvent::noteOn(0, n, 100, 0) });
+                float held = 0; for (size_t i = 24000; i < L.size(); ++i) held = std::max({ held, std::fabs(L[i]), std::fabs(R[i]) });
+                h.run(T, TR, 72000, { mpc::MidiEvent::noteOff(0, n, 0) });
+                float tail = 0; for (size_t i = 48000; i < T.size(); ++i) tail = std::max({ tail, std::fabs(T[i]), std::fabs(TR[i]) });
+                const float db = 20.0f * std::log10((tail + 1e-12f) / (held + 1e-12f));
+                worst = std::max(worst, db);
+                std::snprintf(det + std::strlen(det), sizeof det - std::strlen(det), "%snote %d: 1..1.5 s after off %.1f dB", n == 103 ? "" : ", ", n, db);
+            }
+            check(worst < -40.0f, "rel damp: clamped top notes decay after note off", det);
+        }
+        // HAMMER = exciter 1's source: silent with its valve shut, XY Y at exciter 2, or its LEVEL at 0 (thud included)
+        {
+            auto run = [&](int mode) {
+                Host h; h.e.setProgram(0); h.e.reset();
+                h.e.set(E::kHiss, 0.0f); h.e.set(E::kHamMix, 100.0f); h.e.set(E::kHamThud, 80.0f);
+                if (mode == 1) h.e.set(E::kEx1On, 0.0f);
+                if (mode == 2) h.e.set(E::kXyY, 100.0f);
+                if (mode == 3) h.e.set(E::kExcLevel, 0.0f);
+                std::vector<float> L, R;
+                h.run(L, R, 12000, { mpc::MidiEvent::noteOn(0, 48, 127, 0) });
+                float pk = 0; for (float v : L) pk = std::max(pk, std::fabs(v));
+                return pk;
+            };
+            const float on = run(0), valve = run(1), xy = run(2), lvl = run(3);
+            std::snprintf(b, sizeof b, "on %.3f, valve shut %.2g, XY Y 100 %.2g, level 0 %.2g", on, valve, xy, lvl);
+            check(on > 1e-3f && valve < 1e-6f && xy < 1e-6f && lvl < 1e-6f, "hammer: follows exciter 1's valve, XY Y and level", b);
+        }
+        // BRIGHTNESS: a held note whose BBD chip / stages change gets the shelf of the new filter (it kept the old one)
+        {
+            auto shelf = [&](bool sw) {
+                Host h; h.e.setProgram(0); h.e.reset();
+                h.e.set(E::kAnalog, 0.0f); h.e.set(E::kBright, 100.0f); h.e.set(E::kEnvSustain, 60.0f);
+                h.e.set(E::kBbdChip, sw ? (float)bbd::kChipSad1024 : (float)bbd::kChipHiFi);
+                std::vector<float> L, R;
+                h.run(L, R, 4800, { mpc::MidiEvent::noteOn(0, 72, 100, 0) });
+                const double before = h.e.debugShelfDb();
+                if (sw) h.e.set(E::kBbdChip, (float)bbd::kChipHiFi);
+                h.run(L, R, 4800);
+                return std::make_pair(before, h.e.debugShelfDb());
+            };
+            const auto [dark, switched] = shelf(true);
+            const auto [fresh0, fresh] = shelf(false);
+            (void)fresh0;
+            std::snprintf(b, sizeof b, "SAD1024 %.2f dB, switched to Hi-Fi %.2f dB, Hi-Fi from the start %.2f dB", dark, switched, fresh);
+            check(std::fabs(switched - fresh) < 1e-9 && std::fabs(dark - fresh) > 0.1, "brightness: shelf follows a chip change mid-note", b);
+        }
+        // routings to HAMMER / SAMPLE (read at the note's start): velocity -> Hammer Mix / Sample Mix with the knob at 0,
+        // velocity -> Sample Start: each the same as the knob set to the routed value
+        {
+            auto run = [&](int what, bool routed) {
+                Host h; h.e.setProgram(0); h.e.reset(); h.e.set(E::kAnalog, 0.0f);
+                const int k = what == 0 ? E::kHamMix : what == 1 ? E::kSmpMix : E::kSmpStart;
+                if (what == 2) h.e.set(E::kSmpMix, 100.0f);
+                if (routed) { h.e.set(E::modSrc(0), (float)excite::kSrcVel); h.e.set(E::modDst(0), (float)k); h.e.set(E::modDep(0), what == 2 ? 50.0f : 100.0f); }
+                else h.e.set(k, what == 2 ? 50.0f : 100.0f);
+                std::vector<float> L, R;
+                h.run(L, R, 9600, { mpc::MidiEvent::noteOn(0, 48, 127, 0) });
+                return L;
+            };
+            double worst = 0, energy = 1;
+            for (int what = 0; what < (excite::sampleBank().s.empty() ? 1 : 3); ++what)
+            {
+                const auto a = run(what, true), c = run(what, false);
+                double d = 0, e = 0; for (size_t i = 0; i < a.size(); ++i) { d += (double)(a[i] - c[i]) * (a[i] - c[i]); e += (double)c[i] * c[i]; }
+                worst = std::max(worst, d / std::max(e, 1e-30)); energy = std::min(energy, e);
+            }
+            std::snprintf(b, sizeof b, "worst routed vs knob difference %.2g of the energy (min energy %.3g)", worst, energy);
+            check(worst < 1e-6 && energy > 1e-3, "routings: hammer / sample params work from note on", b);
+        }
         }
         std::printf("%d failures\n", fails);
         return fails ? 1 : 0;

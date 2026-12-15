@@ -68,7 +68,7 @@ public:
     }
     void reset()
     {
-        bbd_.clear(); comp_.reset(); inLp_.reset(); heatBp_.reset(); eqFb_.reset(); dc_.reset(); for (int i = 0; i < kApN; ++i) apX_[i] = apY_[i] = 0.0f; shelf_.reset(); shF0_ = -1.0; ham_.clear(); hamY_ = 0.0f;
+        bbd_.clear(); comp_.reset(); inLp_.reset(); heatBp_.reset(); eqFb_.reset(); dc_.reset(); for (int i = 0; i < kApN; ++i) apX_[i] = apY_[i] = 0.0f; shelf_.reset(); shF0_ = -1.0; shTab_ = -1; ham_.clear(); hamY_ = 0.0f; startPend_ = false;
         for (auto& f : flt_) f.reset();
         for (int k = 0; k < 2; ++k) { env_[k].reset(); osc_[k].reset(); nHold_[k] = 0; nPh_[k] = 0; }
         ampEnv_.reset();
@@ -166,8 +166,9 @@ public:
         }
         velGain_[0] = 1.0f - s.ex[0].vel + s.ex[0].vel * (float)vel / 127.0f;
         velGain_[1] = 1.0f - s.ex[1].vel + s.ex[1].vel * (float)vel / 127.0f;
-        if (s.ham.mix > 0.0f) ham_.start(s.ham, vel);                 // HAMMER: struck at note on
-        for (int k = 0; k < 2; ++k) { if (s.smp[k].mix > 0.0f) smp_[k].start(s.smp[k]); else smp_[k].stop(); }   // SAMPLE: from its start
+        // HAMMER / SAMPLE: struck / started at the note's first control step, from the card's panel AFTER its routings
+        // (here only the lane's plain panel is known: routings to Hardness / Mass / Start / Length / Mix did nothing)
+        startPend_ = true; startVel_ = vel;
         ampVel_ = 1.0f - s.amp.vel + s.amp.vel * (float)vel / 127.0f;
         if (pitchNow_ < 0.0f || !active_ || s.glideMs <= 0.5f) pitchNow_ = target_;    // glide only from a sounding pitch
         if (!active_)
@@ -310,6 +311,7 @@ public:
         eqG = std::abs(((double)c.b0 + (double)c.b1 * z + (double)c.b2 * z2) / (1.0 + (double)c.a1 * z + (double)c.a2 * z2));
     }
     int debugStages() const { return stagesNow_; }
+    double debugShelfDb() const { return shOn_ ? shDb_ : -1.0; }   // BRIGHTNESS shelf gain in force (-1: off)
 
 private:
     enum { kTVco0, kTVco1, kTClock, kTLoss, kTFbCut, kTInCut, kTEnv0, kTEnv1, kTLevel, kTPan, kTLfoRate, kTLfoPh, kTDrive, kTFlt0, kTFlt1, kTFlt2, kTEnv2, kNumTol };   // append only: the draw order is each card's character
@@ -386,6 +388,12 @@ private:
         if (fadeLeft_ == 0) panDirty_ = false;                    // (in a steal's dip envPan keeps it due)
         const LaneSet& s = *cur_;
         const float a = s.analog;
+        if (startPend_)
+        {   // (noteOn sets ctrl_ = 0: this is the note's first sample, nothing has ticked the hammer / players since)
+            startPend_ = false;
+            if (s.ham.mix > 0.0f) ham_.start(s.ham, startVel_);
+            for (int k = 0; k < 2; ++k) { if (s.smp[k].mix > 0.0f) smp_[k].start(s.smp[k]); else smp_[k].stop(); }
+        }
         // the voice filters: exciter 1, exciter 2 (before the resonator), output (after it); each card's cutoff off
         // by up to +-0.12 oct (ANALOG 100 %); every control step (16 samples), so the envelopes sweep smoothly
         for (int k = 0; k < 3; ++k)
@@ -470,7 +478,11 @@ private:
             const double rest0 = bbd_.filterPhaseDelay(f0) - std::arg(hLp) / (2.0 * M_PI * f0) + 1.0 / sr_;
             const double room = (period - rest0) * sr_ - 6.0;
             const double maxT = std::min(0.35 * period * sr_, 0.8 * room) / kApN;
-            if ((1.0 - a) / (1.0 + a) > maxT) a = (1.0 - maxT) / (1.0 + maxT);
+            // (no room: off. maxT <= 0 used to give a = (1 - maxT) / (1 + maxT) outside (-1, 0) - below -1 an
+            // unstable allpass: a full-scale burst, then NaN, and the card's loop stayed dead until a reset)
+            if (room <= 0.0 || maxT <= 0.0) a = 0.0;
+            else if ((1.0 - a) / (1.0 + a) > maxT) a = (1.0 - maxT) / (1.0 + maxT);
+            a = std::clamp(a, -0.9999, 0.0);
             if (a > -0.02) apOn_ = false;                                 // (no room on a very short loop: off, not a pure delay)
             else
             {
@@ -488,9 +500,10 @@ private:
         double shDelay = 0.0;
         if (shOn_)
         {
-            if (std::fabs(f0 - shF0_) > 0.002 * f0 || s.bright != shB_ || fbG_ != shG_)
+            const int shTab = s.bbdChip * 64 + bbd::stageBinOf(stagesSel_);   // (the BBD filter the loss is read from)
+            if (std::fabs(f0 - shF0_) > 0.002 * f0 || s.bright != shB_ || fbG_ != shG_ || shTab != shTab_)
             {
-                shF0_ = f0; shB_ = s.bright; shG_ = fbG_;
+                shF0_ = f0; shB_ = s.bright; shG_ = fbG_; shTab_ = shTab;
                 auto loss = [&](double f) {
                     const std::complex<double> zz = std::exp(std::complex<double>(0.0, -2.0 * M_PI * f / sr_));
                     return bbd_.filterGain(f) * std::abs((1.0 - al) / (1.0 - al * zz));
@@ -504,7 +517,10 @@ private:
                 double db = std::min(18.0, (double)s.bright * 20.0 * std::log10(l0 / std::max(1e-6, loss(fTop))));
                 const float fc = (float)std::min(2.5 * f0, 0.4 * sr_);
                 mpc::dsp::BiquadCoeffs c = mpc::dsp::BiquadCoeffs::highShelf(sr_, fc, 0.6f, (float)db);
-                for (int it = 0; it < 4 && db > 0.05; ++it)
+                // (every shelf is checked, the last one too - it used to stop after 4 cuts unchecked - and one that still
+                // lifts a frequency over f0 after kTries cuts is dropped: no shelf)
+                constexpr int kTries = 24;
+                for (int it = 0; db > 0.05; ++it)
                 {
                     double worst = 0.0;                              // dB a frequency would gain over f0's loop gain
                     for (int k = 1; k <= 24; ++k)
@@ -514,7 +530,7 @@ private:
                         worst = std::max(worst, 20.0 * std::log10(shMag(c, f) * loss(f) / (shMag(c, f0) * l0)));
                     }
                     if (worst <= 0.01) break;
-                    db = std::max(0.0, db - worst - 0.1);
+                    db = it + 1 < kTries ? std::max(0.0, db - worst - 0.1) : 0.0;
                     c = mpc::dsp::BiquadCoeffs::highShelf(sr_, fc, 0.6f, (float)db);
                 }
                 // normalise the shelf to unity at f0 (the fundamental's loop gain stays FB / FB TRACK's business)
@@ -591,7 +607,9 @@ private:
             const double t60 = 4.0 * std::pow(0.01, (double)s.relDamp);
             // (the T60 is the WHOLE loop's: the loop filters' own loss at f0, after the FB TRACK give-back, is already
             // part of every pass, so the flat gain only makes up the rest - else long times decayed up to ~30 % faster)
-            const double netLoss = std::min(1.0, (clamped || eqDb < 0.05f) ? loss : loss * std::pow(10.0, eqDb / 20.0));
+            // A CLAMPED note's real mode sits below f0, where the loop filters lose less than the loss at f0 says: there
+            // the flat gain takes the whole T60 (netLoss 1), so the loop decays at least that fast (the 2026-12-10 fix)
+            const double netLoss = clamped ? 1.0 : std::min(1.0, eqDb < 0.05f ? loss : loss * std::pow(10.0, eqDb / 20.0));
             gNow = std::min(gNow, (float)(std::pow(10.0, -3.0 * eqPeriod / t60) / netLoss));
             muteK_ = (float)std::pow(10.0, -3.0 / (t60 * sr_));
         }
@@ -637,12 +655,14 @@ private:
         // HAMMER: its wave into the loop (it hears the loop's last returning sample), scaled like exciter 1
         float thud = 0.0f;
         hamDirect_ = 0.0f;
-        if (s.ham.mix > 0.0f)
+        // (exciter 1's weight: BLEND x XY Y, its valve and its LEVEL - the hammer and its thud ARE exciter 1's source; they
+        // used to sound with the valve shut / XY at exciter 2, and the thud ignored the level)
+        const float w0 = s.ex[0].on ? std::min(1.0f, 2.0f - 2.0f * s.blend) * wyNow_[0] : 0.0f;
+        if (s.ham.mix > 0.0f && w0 > 0.0f)
         {
-            const float w0 = std::min(1.0f, 2.0f - 2.0f * s.blend);
             hamDirect_ = s.ham.mix * w0 * s.ex[0].level * ham_.tick(hamY_, hamPos_);
             exc += hamDirect_;
-            if (s.ham.thud > 0.0f) { thud = ham_.thud(s.ham.thud * s.ham.mix); exc += 0.5f * thud; }   // (it drives the string too)
+            if (s.ham.thud > 0.0f) { thud = ham_.thud(s.ham.thud * s.ham.mix) * (w0 * s.ex[0].level); exc += 0.5f * thud; }   // (it drives the string too)
             mPk_[0] = std::max(mPk_[0], std::fabs(hamDirect_ + 0.5f * thud));   // (the BLENDER meter: the hammer is exciter 1's source)
         }
         // HEAT: mid-band analog-style saturation (around COLOR): the band pushed up and bent (a little asymmetric:
@@ -739,7 +759,8 @@ private:
     const StiffTable* stiffTab_ = nullptr;
     SamplePlayer smp_[2];
     Hammer ham_; float hamY_ = 0.0f, hamDirect_ = 0.0f; double hamPos_ = 0.0;
-    bool shOn_ = false; double shF0_ = -1.0, shDb_ = 0.0; float shB_ = -1.0f, shG_ = -1.0f;
+    bool shOn_ = false; double shF0_ = -1.0, shDb_ = 0.0; float shB_ = -1.0f, shG_ = -1.0f; int shTab_ = -1;
+    bool startPend_ = false; int startVel_ = 0;   // HAMMER / SAMPLE start due at the next control step (noteOn)
     mpc::dsp::BiquadCoeffs shC_; mpc::dsp::Biquad shelf_;
     bool apOn_ = false; float apA_ = 0.0f, apX_[kApN] = {}, apY_[kApN] = {};
     mpc::dsp::Biquad eqFb_;

@@ -172,6 +172,7 @@ public:
     double debugClock() const { return lanes_[0].v[0].debugClock(); }
     float debugFc() const { for (auto& v : lanes_[0].v) if (v.active()) return v.debugFc(0); return -1; }
     int debugPlan() const { return lanes_[0].plan.n; }
+    double debugShelfDb() const { for (auto& v : lanes_[0].v) if (v.active()) return v.debugShelfDb(); return -2.0; }
     // live values for the editor, read from the GUI thread: the audio thread publishes them at the end of every
     // process() into relaxed atomics (the GUI used to read the voices' own fields while process() wrote them: a data race)
     float liveWheel() const { return gui_.wheel.load(std::memory_order_relaxed); }
