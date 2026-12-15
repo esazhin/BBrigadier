@@ -474,3 +474,14 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
 - HAMMER VERDICT (Eugene 2026-12-13, after the thud v2 timing fix + the hammer's direct wave + x2 level, heard at the
   right volume): 39 Hammer Piano is "super playable, some good sounds" - the timing (thud and strike as one event,
   the note starting at the strike instead of one loop trip later) made the big difference. Keep the HAMMER.
+
+- ULTRAREVIEW FIXES (2026-12-14, all approved by Eugene): stiffness off when the loop has no room (a < -1 was an
+  unstable allpass: NaN, a dead card); REL DAMP on a CLAMPED note uses netLoss 1 (it divided by the loss at f0, which
+  the real lower mode does not have: Harpsichord's / Wail's ... top notes rang on after note off - only those release
+  tails changed); brightness shelf keyed on chip + stage bin too, limiter checks every shelf; the HAMMER is weighted
+  like exciter 1 (valve, XY Y, level - thud too); HAMMER / SAMPLE start at the note's FIRST CONTROL STEP from the
+  routed panel (Voice::startPend_: noteOn only knows the lane's plain panel); SAMPLE FILE resolved by NAME first
+  (EBX v2 extra state + "<id>.name = ..." preset lines), index as fallback; StiffTable build ~570 -> ~90 ms per rate.
+  GOTCHA: render's findProgram falls back to atoi, so "16 12-String" loads program INDEX 16 (Harpsichord) and a
+  renamed preset ("Crunchy Pluck", "Split Bass / Reed" are display names) silently plays Init Pluck: pass display
+  names. `pitch 2 1` fails at notes 94 / 100 (inverted, silent) on ef8d657 already: open, not from these fixes.
