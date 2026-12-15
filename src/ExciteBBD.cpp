@@ -160,8 +160,15 @@ public:
     // The wrapper calls beginStateLoad() before internalLoadState() and endStateLoad() after it (the SDK's own VST2
     // chunk path does not: the MPC has no states from before v0.8)
     static constexpr float kOldAttack = 0.3187689f;          // ln(1.3 / 0.3) / 4.6
-    void saveExtraState(std::vector<uint8_t>& out) override { out = { 'E', 'B', 'X', 1 }; }
-    void loadExtraState(const uint8_t* d, size_t n) override { if (n >= 4 && d[0] == 'E' && d[1] == 'B' && d[2] == 'X') stateVer_ = d[3]; }
+    // 2 (v1.1): + the SAMPLE FILE names (the FILE param is an index into the sorted sample folder: a .wav added there
+    // shifts it, so a state resolves the name first, the index only when the name is not in the bank)
+    void saveExtraState(std::vector<uint8_t>& out) override;
+    void loadExtraState(const uint8_t* d, size_t n) override;
+    // the SAMPLE FILE parameters (lane A / B x exciter 1 / 2), the bank name an index stands for, and a name's index
+    static constexpr int kNumSmpFileParams = 4;
+    static int smpFileParam(int j) { return laneIndex(j / 2, j % 2 ? kSmp2File : kSmpFile); }
+    static std::string sampleNameAt(float index);
+    static int sampleIndexOf(const std::string& name, float current);
     void beginStateLoad() { stateVer_ = 0; }
     void endStateLoad();
 

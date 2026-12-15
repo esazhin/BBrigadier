@@ -6,7 +6,8 @@
 //
 // File: one "id = value" per line, plain values (as the knob shows), ids from the parameter list (lane B = "b_" + id).
 // A parameter not listed keeps its default, so presets survive appended parameters. "name = ..." sets the shown name
-// (else the file name without its number). '#' starts a comment. Unknown ids are skipped.
+// (else the file name without its number). '#' starts a comment. Unknown ids are skipped. "<id>.name = text" is a
+// text value (the SAMPLE FILE's name: it wins over the index, which moves when the folder changes).
 //
 // NOT realtime: file I/O and allocation. Called from the constructor only.
 #pragma once
@@ -32,7 +33,7 @@
 
 namespace presetfile {
 
-struct Entry { std::string name; std::vector<std::pair<std::string, float>> values; };
+struct Entry { std::string name; std::vector<std::pair<std::string, float>> values; std::vector<std::pair<std::string, std::string>> texts; };
 
 inline std::string trim(const std::string& s)
 {
@@ -61,11 +62,17 @@ inline bool parse(const std::string& path, Entry& out)
     while (std::fgets(line, sizeof line, f))
     {
         std::string s = line;
-        const size_t hash = s.find('#'); if (hash != std::string::npos) s.erase(hash);
+        {   // ('#' starts a comment - except in a "<id>.name" text: a sample may be called "Bell F#4")
+            const size_t e0 = s.find('='), hash = s.find('#');
+            const bool text = e0 != std::string::npos && (hash == std::string::npos || hash > e0) && e0 >= 5 && trim(s.substr(0, e0)).size() > 5
+                              && trim(s.substr(0, e0)).compare(trim(s.substr(0, e0)).size() - 5, 5, ".name") == 0;
+            if (!text && hash != std::string::npos) s.erase(hash);
+        }
         const size_t eq = s.find('='); if (eq == std::string::npos) continue;
         const std::string key = trim(s.substr(0, eq)), val = trim(s.substr(eq + 1));
         if (key.empty() || val.empty()) continue;
         if (key == "name") { out.name = val; continue; }
+        if (key.size() > 5 && key.compare(key.size() - 5, 5, ".name") == 0) { out.texts.emplace_back(key, val); continue; }
         char* end = nullptr; const float v = std::strtof(val.c_str(), &end);
         if (end != val.c_str()) out.values.emplace_back(key, v);
     }

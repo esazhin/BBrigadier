@@ -34,6 +34,12 @@ static int writePresetFile(ExciteBBD& e, const char* path, const std::string& na
         const auto& p = e.param(i); const float v = e.get(i);
         if (std::fabs(v - p.def) > 1e-6f * (p.max - p.min)) { presetfile::write(f, p.id, v); ++n; }
     }
+    for (int j = 0; j < ExciteBBD::kNumSmpFileParams; ++j)       // the SAMPLE FILE by name too, when one is in use
+    {
+        const int pf = ExciteBBD::smpFileParam(j), pm = pf - (ExciteBBD::kSmpFile - ExciteBBD::kSmpMix);
+        const std::string nm = ExciteBBD::sampleNameAt(e.get(pf));
+        if (!nm.empty() && (e.get(pm) > 0.0f || e.get(pf) != e.param(pf).def)) std::fprintf(f, "%s.name = %s\n", e.param(pf).id.c_str(), nm.c_str());
+    }
     std::fclose(f); std::printf("%s: %s, %d values\n", path, name.c_str(), n);
     presetfile::Entry back; Host h2; float worst = 0; int wi = -1;
     if (presetfile::parse(path, back))

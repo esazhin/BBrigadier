@@ -44,6 +44,7 @@ hampos = 32.3545456
 hamthud = 63.636364
 hamthz = 110
 smpmix = 100
+smpfile.name = Piano Hit C2
 smptune = 7.19999886
 dllow = 2000
 dlhigh = 4472.13623

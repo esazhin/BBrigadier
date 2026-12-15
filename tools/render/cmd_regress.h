@@ -472,7 +472,8 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             Host h; h.e.set(E::kEnvAttack, 100.0f); h.e.set(E::laneIndex(1, E::kAmpAttack), 40.0f);
             std::vector<uint8_t> st = h.e.internalSaveState();
             // the same state as v0.7 wrote it: no extra state (its u32 length is the last 4 bytes)
-            std::vector<uint8_t> old(st.begin(), st.end() - 8); old.push_back(0); old.push_back(0); old.push_back(0); old.push_back(0);
+            std::vector<uint8_t> ex; h.e.saveExtraState(ex);
+            std::vector<uint8_t> old(st.begin(), st.end() - 4 - (std::ptrdiff_t)ex.size()); old.push_back(0); old.push_back(0); old.push_back(0); old.push_back(0);
             Host a, c;
             a.e.beginStateLoad(); const bool la = a.e.internalLoadState(st.data(), st.size()); a.e.endStateLoad();
             c.e.beginStateLoad(); const bool lc = c.e.internalLoadState(old.data(), old.size()); c.e.endStateLoad();
@@ -818,6 +819,31 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             }
             std::snprintf(b, sizeof b, "worst routed vs knob difference %.2g of the energy (min energy %.3g)", worst, energy);
             check(worst < 1e-6 && energy > 1e-3, "routings: hammer / sample params work from note on", b);
+        }
+        // SAMPLE FILE by name: a state whose index no longer points at its sample (a .wav added to the folder) finds it
+        // by name; a preset line "<id>.name" keeps a '#'; the factory BBrandissiano's lane B plays Piano Hit C6
+        if (excite::sampleBank().s.size() >= 4)
+        {
+            const int p = E::smpFileParam(3);                             // lane B, exciter 2
+            Host a; a.e.set(p, 1.0f);
+            std::vector<uint8_t> ex1; a.e.saveExtraState(ex1);
+            a.e.set(p, 3.0f);
+            const std::vector<uint8_t> st3 = a.e.internalSaveState();
+            std::vector<uint8_t> ex3; a.e.saveExtraState(ex3);
+            std::vector<uint8_t> z(st3.begin(), st3.end() - 4 - (std::ptrdiff_t)ex3.size());   // index 3, name of index 1
+            for (int i = 0; i < 4; ++i) z.push_back((uint8_t)(ex1.size() >> (8 * i)));
+            z.insert(z.end(), ex1.begin(), ex1.end());
+            Host c; c.e.beginStateLoad(); const bool ok = c.e.internalLoadState(z.data(), z.size()); c.e.endStateLoad();
+            const std::string want = E::sampleNameAt(1.0f), got = E::sampleNameAt(c.e.get(p));
+            const char* dir = std::getenv("TMPDIR");
+            const std::string path = std::string(dir && dir[0] ? dir : "/tmp") + "/bbrigadier-regress-name.preset";
+            if (FILE* f = std::fopen(path.c_str(), "w")) { std::fputs("smpfile = 3  # an index\nsmpfile.name = Bell F#4\n", f); std::fclose(f); }
+            presetfile::Entry pe; const bool parsed = presetfile::parse(path, pe); std::remove(path.c_str());
+            const bool hash = parsed && pe.texts.size() == 1 && pe.texts[0].second == "Bell F#4" && pe.values.size() == 1 && pe.values[0].second == 3.0f;
+            Host d; d.e.setProgram(findProgram(d.e, "BBrandissiano"));
+            const std::string bb = E::sampleNameAt(d.e.get(E::laneIndex(1, E::kSmpFile))), ba = E::sampleNameAt(d.e.get(E::kSmpFile));
+            std::snprintf(b, sizeof b, "state -> \"%s\" (want \"%s\"), preset '#' %s, BBrandissiano A \"%s\" B \"%s\"", got.c_str(), want.c_str(), hash ? "kept" : "LOST", ba.c_str(), bb.c_str());
+            check(ok && got == want && hash && ba == "Piano Hit C2" && bb == "Piano Hit C6", "sample file: found by name in states and presets", b);
         }
         }
         std::printf("%d failures\n", fails);

@@ -20,6 +20,15 @@ inline void ExciteBBD::addPrograms()
         for (const auto& kv : e.values)
             for (int i = 0; i < kNumParams; ++i)
                 if (param(i).id == kv.first) { v[(size_t)i] = std::clamp(kv.second, param(i).min, param(i).max); break; }
+        // SAMPLE FILE by name ("smpfile.name = Piano Hit C2"): the index alone moves when a .wav is added to the folder
+        for (const auto& kv : e.texts)
+            for (int j = 0; j < kNumSmpFileParams; ++j)
+            {
+                const int p = smpFileParam(j);
+                if (kv.first != param(p).id + ".name") continue;
+                const int i = sampleIndexOf(kv.second, v[(size_t)p]);
+                if (i >= 0) v[(size_t)p] = (float)i;
+            }
         // Some factory patches use different filters on the desktop. An optional
         // trim overrides only the initial Master value, never recalled host state.
         if constexpr (kHasModels)
