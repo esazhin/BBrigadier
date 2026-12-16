@@ -56,7 +56,7 @@ struct Engine : public ExciteBBD
 const char* const kFeatures[] = { CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, CLAP_PLUGIN_FEATURE_STEREO, nullptr };
 
 const clap_plugin_descriptor_t kDesc = {
-    CLAP_VERSION_INIT, "org.excitebbd.excitebbd", "BBrigadier", "esazhin", "", "", "", "1.0.0",
+    CLAP_VERSION_INIT, "org.excitebbd.excitebbd", "BBrigadier", "esazhin", "", "", "", "1.1.0",
     "Exciter / bucket-brigade resonator synth: 2 lanes x 8 voice cards, 2 exciters per voice", kFeatures,
 };
 
@@ -355,7 +355,7 @@ bool parInfo(const clap_plugin_t* p, uint32_t index, clap_param_info_t* info)
         else { info->min_value = q.min; info->max_value = q.max; }
         info->default_value = q.def;
     }
-    info->flags |= CLAP_PARAM_IS_AUTOMATABLE;
+    info->flags |= q.automatable ? CLAP_PARAM_IS_AUTOMATABLE : CLAP_PARAM_IS_HIDDEN;   // (MPC skin pages: UI state)
     return true;
 }
 bool parValue(const clap_plugin_t* p, clap_id id, double* v)

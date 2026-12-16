@@ -1,4 +1,4 @@
-BBrigadier 1.0.0 (Windows x86_64 - CLAP)
+BBrigadier 1.1.0 (Windows x86_64 - CLAP)
 ========================================
 
 Installation:

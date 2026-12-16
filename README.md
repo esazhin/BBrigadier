@@ -1,10 +1,13 @@
 # BBrigadier
 
-![BBrigadier Steamworks skin main panel](docs/bbrigadier-clap.png)
+![BBrigadier desktop editor (Steamworks skin): Hammer Piano, exciter 1 HAMMER, resonator CHIP with Stiffness / Brightness](docs/bbrigadier-clap.png)
 
 An exciter / resonator synthesizer built around a **bucket-brigade delay line** (BBD) in a filtered feedback loop.
 The ECHON 6 was used as an architectural reference; BBrigadier contains no code from it. Available as a desktop
 CLAP/VST3 plugin and as a native Akai MPC plugin.
+
+**Download**: the latest builds (MPC, Linux and Windows CLAP / VST3) are on the
+[GitHub releases page](https://github.com/esazhin/BBrigadier/releases/latest). Current version: **1.1.0**.
 
 **Up to 32 voices: 2 lanes x 16 voice cards, 2 exciters per voice** (UB-Xa-style voice cards: one panel per lane, every card
 its own components).
@@ -18,6 +21,11 @@ its own components).
   resonator. Stage count and clock controls shape the delay character and aliasing.
 * **Tube Lab**: per-lane preamp and power-amp tube models, drive, Baxandall bass/mid/treble EQ, presence, and sag.
   The tube chain runs after the lane's voice mix and before the effects sends.
+* **Exciter extras** (v1.1): a **HAMMER** on exciter 1 (felt to steel, mass, strike position, a body thud: the hammer
+  and the string interact, so contact time and brightness follow velocity), a **SAMPLE** source on both exciters (a
+  WAV file from `Content/Samples` played into the resonator; real piano hits included) and a **GRAIN** stage on both.
+* **Resonator STIFFNESS / BRIGHTNESS** (v1.1): stretched, piano-like partials (allpasses in the loop) and a treble
+  that survives the loop instead of dying first.
 * **ANALOG** (per lane): every card has fixed tolerances (VCO tuning +-4 ct, BBD clock +-3 ct, loss per pass +-10 %,
   filter cutoffs +-0.12 oct, envelope times +-12 %, level +-1 dB, LFO rate +-8 % and its own LFO phase), a slow pitch
   drift (+-6 ct) and free-running oscillators, all scaled by ANALOG. **SPREAD** sets the stereo width, **SPREAD BY** how: Key (C0 left,
@@ -26,8 +34,14 @@ its own components).
 * **ASSIGN**: free cards are taken in turn (Rotate, OB / UB-Xa: repeated keys get different cards) or from card 1
   (Reset). **STEAL**: a stolen card's old ring sweeps to the new pitch (Chirp) or fades out in 5 ms first (Clean).
   **KEEP LOW**: the lowest held note is never stolen.
+* **On the MPC** (the RESON A tab below): the touch screen follows the desktop editor's sections, one function key each, with a MORE tab of
+  pages for the detail; the Q-Links follow the screen rows. A pressure tube under the top bar shows the plugin's own
+  CPU load (green / amber / red). Some configurations are heavy on the MPC (Hi-Fi chip, 4096 stages, unison on two
+  lanes): see the first-load notice for tips.
 * CPU (desktop, 16 cards busy, both exciters): 7-25 % of one core at 512/1024 stages, up to 45 % at 2048 on high
   chords (`tools/build/render poly`).
+
+![BBrigadier on the MPC: the RESON A tab](docs/screenshots/resonator.png)
 
 ## Signal flow
 
@@ -107,8 +121,26 @@ The factory bank includes plucked, bowed, struck, and sustained instruments, inc
 Drum Resonator - Ext In, and Grand BBDiano. Crunchy Pluck uses the tube stages and is level-matched to the other factory
 presets. Browse the complete bank from the plugin preset selector.
 
-## Release 1.0.0
+## Release 1.1.0
+
+Version 1.1.0 adds new ways to excite the resonator and a reorganised MPC screen:
+
+- **Resonator Stiffness and Brightness**: stretched, piano-like partials and a treble that survives the loop.
+- **Hammer exciter** (exciter 1): a felt-to-steel hammer striking the loop, with strike position, mass and a body thud.
+- **Sample exciter** (both exciters): play a WAV file into the resonator; factory samples include real piano hits.
+- New factory presets, among them Hammer Piano, Layer Keys, Belle's Keys, Ample Sample and BBrandissiano.
+- **MPC screen reorganised** to follow the desktop editor's flow, with MORE tabs whose page buttons hold the detailed
+  settings, bigger text (SDK 1.2 rules), and a touch anywhere in a row selecting that row's Q-Link group.
+- **CPU on the MPC**: effects (reverb, chorus, delay, cauldron, tube) now rest when they get silence; a pressure tube
+  under the top bar shows the plugin's load, and a one-time notice gives tips for heavy patches.
+
+Parameters were added in this release. Saved projects and presets load as before (by parameter id), but DAW
+automation lanes on lane B and the global controls point at new indices.
+
+Builds are available for MPC, Linux CLAP/VST3, and Windows CLAP/VST3 in the
+[GitHub release](https://github.com/esazhin/BBrigadier/releases/tag/v1.1.0).
+
+### Release 1.0.0
 
 Version 1.0.0 supports up to 32 voices (16 per lane), adds the BBD Chip Lab and Tube Lab, and includes updated skins
-and refined factory presets. Builds are available for MPC, Linux CLAP/VST3, and Windows CLAP/VST3 in the
-[GitHub release](https://github.com/esazhin/BBrigadier/releases/tag/v1.0.0).
+and refined factory presets. See the [1.0.0 release](https://github.com/esazhin/BBrigadier/releases/tag/v1.0.0).

@@ -16,6 +16,9 @@ inline void ExciteBBD::addPrograms()
     {
         presetfile::Entry e;
         if (!presetfile::parse(path, e)) continue;
+#ifndef EXCITEBBD_DESKTOP
+        if (!e.mpc) continue;   // (Eugene 2026-12-15: no Drum Resonator - Ext In on the MPC)
+#endif
         std::vector<float> v = def;
         for (const auto& kv : e.values)
             for (int i = 0; i < kNumParams; ++i)

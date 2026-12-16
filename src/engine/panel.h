@@ -74,7 +74,7 @@ inline void ExciteBBD::fillLane(excite::LaneSet& s, const float* p)
 // can a routing target this lane parameter? continuous knobs that a card reads (not the sends: those are per lane)
 inline bool ExciteBBD::mappable(int k) const
 {
-    if (k < 0 || k >= kLaneParams || (k >= kMod0 && k < kModEnd) || k == kSendCh || k == kSendDl || k == kSendCa) return false;
+    if (k < 0 || k >= kPgExc || (k >= kMod0 && k < kModEnd) || k == kSendCh || k == kSendDl || k == kSendCa) return false;
     // read only at note on or per lane, not from a card's modulated panel: a routing there would do nothing
     if (k == kEnvVel || k == kEnv2Vel || k == kUniDetune || k == kUniWidth || k == kAmpVel) return false;
     if (k == kExcTune || k == kEx2Tune || k == kResTune) return true;   // semitone steps: stepped / arpeggio-like moves
@@ -90,7 +90,7 @@ inline void ExciteBBD::readLane(int l)
     for (int k = 0; k < kLaneParams; ++k)
     {
         const float nv = getNormalised(laneIndex(l, k));
-        if (nv != ln.norm[k] || !ln.valid) { ln.norm[k] = nv; ln.plain[k] = param(laneIndex(l, k)).toPlain(nv); changed = true; }
+        if (nv != ln.norm[k] || !ln.valid) { ln.norm[k] = nv; ln.plain[k] = param(laneIndex(l, k)).toPlain(nv); changed |= k < kPgExc; }   // (a skin page is UI only)
     }
     const bool hq = kHasModels && getInt(kQuality) == 1;
     const int xfLo = getInt(kSplit), xfN = getInt(kMode) == 1 ? getInt(kSplitFade) : 0;

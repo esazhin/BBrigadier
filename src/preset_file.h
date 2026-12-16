@@ -6,7 +6,8 @@
 //
 // File: one "id = value" per line, plain values (as the knob shows), ids from the parameter list (lane B = "b_" + id).
 // A parameter not listed keeps its default, so presets survive appended parameters. "name = ..." sets the shown name
-// (else the file name without its number). '#' starts a comment. Unknown ids are skipped. "<id>.name = text" is a
+// (else the file name without its number). '#' starts a comment. Unknown ids are skipped. "mpc = off" leaves it out of
+// the MPC build (an MPC instrument gets no audio input: Ext In presets). "<id>.name = text" is a
 // text value (the SAMPLE FILE's name: it wins over the index, which moves when the folder changes).
 //
 // NOT realtime: file I/O and allocation. Called from the constructor only.
@@ -33,7 +34,7 @@
 
 namespace presetfile {
 
-struct Entry { std::string name; std::vector<std::pair<std::string, float>> values; std::vector<std::pair<std::string, std::string>> texts; };
+struct Entry { std::string name; bool mpc = true; std::vector<std::pair<std::string, float>> values; std::vector<std::pair<std::string, std::string>> texts; };
 
 inline std::string trim(const std::string& s)
 {
@@ -72,6 +73,7 @@ inline bool parse(const std::string& path, Entry& out)
         const std::string key = trim(s.substr(0, eq)), val = trim(s.substr(eq + 1));
         if (key.empty() || val.empty()) continue;
         if (key == "name") { out.name = val; continue; }
+        if (key == "mpc") { out.mpc = !(val == "off" || val == "0"); continue; }   // "mpc = off": not in the MPC build
         if (key.size() > 5 && key.compare(key.size() - 5, 5, ".name") == 0) { out.texts.emplace_back(key, val); continue; }
         char* end = nullptr; const float v = std::strtof(val.c_str(), &end);
         if (end != val.c_str()) out.values.emplace_back(key, v);

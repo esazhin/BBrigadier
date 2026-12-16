@@ -846,6 +846,28 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             check(ok && got == want && hash && ba == "Piano Hit C2" && bb == "Piano Hit C6", "sample file: found by name in states and presets", b);
         }
         }
+        // (v1.2) MPC skin PAGES are UI state: flipping every one of them while notes ring changes no sample, and they
+        // stay out of the routings, the hosts' automation and DICE
+        {
+            auto play = [&](bool flip) {
+                Host h; h.e.setProgram(findProgram(h.e, "Hollow Reed")); h.e.reset();
+                std::vector<float> l, r;
+                h.runB(l, r, 9600, 128, { mpc::MidiEvent::noteOn(0, 48, 100, 0), mpc::MidiEvent::noteOn(0, 60, 90, 0) });
+                for (int k = 0; k < 8; ++k)
+                {
+                    if (flip) for (int i = 0; i < h.e.numParams(); ++i) if (E::isPageParam(i)) h.e.set(i, (float)((k + i) % (int)h.e.param(i).choices.size()));
+                    h.runB(l, r, 2400, 128, k == 6 ? std::vector<mpc::MidiEvent>{ mpc::MidiEvent::noteOff(0, 48, 0) } : std::vector<mpc::MidiEvent>{});
+                }
+                l.insert(l.end(), r.begin(), r.end());
+                return l;
+            };
+            Host h; int pages = 0; bool hidden = true;
+            for (int i = 0; i < h.e.numParams(); ++i)
+                if (E::isPageParam(i)) { ++pages; hidden &= !h.e.param(i).automatable && h.e.param(i).kind == mpc::Param::Kind::Choice && (i >= 2 * E::kLaneParams || !h.e.canMap(i % E::kLaneParams)); }
+            const auto a0 = play(false), a1 = play(true);
+            std::snprintf(b, sizeof b, "%d page params, %s", pages, a0 == a1 ? "bit-identical" : "SOUND CHANGED");
+            check(a0 == a1 && hidden && pages == 2 * (E::kLaneParams - E::kPgExc) + (E::kNumParams - E::kPgFx) && rms(a0, 0, a0.size()) > 1e-4, "MPC skin pages: UI only (no sound, no automation)", b);
+        }
         std::printf("%d failures\n", fails);
         return fails ? 1 : 0;
     }

@@ -24,12 +24,14 @@ public:
     ~CpuLog() { stop(); }
 
     // from prepare() (not the audio thread): starts the worker once. status() gives the line's text (preset, voices)
-    void start(std::function<std::string()> status)
+    // ui(peak per mille since the last call) runs on the worker every 100 ms (the MPC skin's notice and load tube)
+    void start(std::function<std::string()> status, std::function<void(int)> ui = {})
     {
         if (worker_.joinable()) return;
         path_ = mpc::pluginFolder().empty() ? std::string() : mpc::pluginFolder() + "/excitebbd-cpu.txt";
         if (path_.empty()) return;
         status_ = std::move(status);
+        ui_ = std::move(ui);
         worker_ = std::thread([this] { run(); });
     }
     void stop()
@@ -50,6 +52,8 @@ public:
         const int pm = blk > 0 ? (int)(1000 * us / blk) : 0;           // per mille of this block
         int was = peak_.load(std::memory_order_relaxed);
         while (pm > was && !peak_.compare_exchange_weak(was, pm, std::memory_order_relaxed)) {}
+        int wu = peakUi_.load(std::memory_order_relaxed);
+        while (pm > wu && !peakUi_.compare_exchange_weak(wu, pm, std::memory_order_relaxed)) {}
         int vw = voices_.load(std::memory_order_relaxed);
         while (voices > vw && !voices_.compare_exchange_weak(vw, voices, std::memory_order_relaxed)) {}
         frames_.store(frames, std::memory_order_relaxed);
@@ -63,7 +67,11 @@ private:
         long bytes = 0; bool fresh = true;
         while (!quit_.load())
         {
-            for (int k = 0; k < 50 && !quit_.load(); ++k) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            for (int k = 0; k < 50 && !quit_.load(); ++k)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (ui_) ui_(peakUi_.exchange(0, std::memory_order_relaxed));
+            }
             if (quit_.load()) break;
             const long long us = us_.exchange(0), blk = blk_.exchange(0);
             const int pk = peak_.exchange(0), vo = voices_.exchange(0);
@@ -86,10 +94,11 @@ private:
 
     std::string path_;
     std::function<std::string()> status_;
+    std::function<void(int)> ui_;
     std::thread worker_;
     std::atomic<bool> quit_{ false };
     std::atomic<long long> us_{ 0 }, blk_{ 0 };
-    std::atomic<int> peak_{ 0 }, voices_{ 0 }, frames_{ 0 };
+    std::atomic<int> peak_{ 0 }, peakUi_{ 0 }, voices_{ 0 }, frames_{ 0 };
     std::atomic<double> sr_{ 0.0 };
 };
 

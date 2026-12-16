@@ -187,6 +187,31 @@ static int cmdPlay(const std::string& cmd, int argc, char** argv)
             }
         return 0;
     }
+    if (cmd == "cpucase" && argc >= 3)
+    {   // CPU of a preset as played: idle, a 3-note chord, a second chord 0.3 s later (held 1 s), then the tails
+        // (Eugene 2026-12-15: Belle's Keys idled at 21 % on the MPC and crackled on quick chords). SET= applies.
+        Host h(44100.0);
+        h.e.setProgram(findProgram(h.e, argv[2])); applySet(h.e); h.e.reset();
+        const int sr = (int)h.sr;
+        std::vector<float> L, R; L.reserve(40 * sr); R.reserve(40 * sr);
+        auto timed = [&](const char* what, int frames, std::vector<mpc::MidiEvent> ev) {
+            const auto t0 = std::chrono::steady_clock::now();
+            h.run(L, R, frames, std::move(ev));
+            const double cpu = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            std::printf("  %-22s %6.2f %% of one core   cards %2d\n", what, 100.0 * cpu * sr / frames, h.e.activeVoices());
+        };
+        auto chord = [](std::initializer_list<int> ns, bool on) { std::vector<mpc::MidiEvent> v;
+            for (int n : ns) v.push_back(on ? mpc::MidiEvent::noteOn(0, n, 100, 0) : mpc::MidiEvent::noteOff(0, n, 0)); return v; };
+        timed("idle (fresh)", 2 * sr, {});
+        timed("chord 1", sr * 3 / 10, chord({ 60, 64, 67 }, true));
+        auto c2 = chord({ 60, 64, 67 }, false); for (auto& m : chord({ 62, 65, 69 }, true)) c2.push_back(m);
+        timed("chord 2 (chord 1 off)", sr, c2);
+        timed("released, 0..2 s", 2 * sr, chord({ 62, 65, 69 }, false));
+        timed("released, 2..6 s", 4 * sr, {});
+        timed("released, 6..16 s", 10 * sr, {});
+        timed("idle after", 2 * sr, {});
+        return 0;
+    }
     if (cmd == "poly")
     {
         // CPU with every card busy: lanes A and B, 8 voices each, both exciters, an 8-note chord held (LAYER)

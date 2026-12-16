@@ -18,7 +18,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIST="$ROOT/dist"
 mkdir -p "$DIST"
 STAGE=${STAGE:-/tmp/ebbd-dist-stage}
-VER=1.0.0
+VER=1.1.0
 SDK="$ROOT/external/mpc-sdk"
 
 # re-sync factory presets into both VST3 bundles

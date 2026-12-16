@@ -44,6 +44,7 @@ static int cmdStress(const std::string& cmd, int argc, char** argv)
         auto flt = [&]() { return (float)(nxt() >> 8) * (1.0f / 16777216.0f); };
         auto isExcluded = [&](int i) {
             if (i == E::kMaster || i == E::kQuality || i == E::kSkin || i == E::kSplit || i == E::kSplitFade) return true;
+            if (E::isPageParam(i)) return true;   // MPC skin pages: UI only (and the rolls stay the same as before them)
             if (i < 2 * E::kLaneParams)
             {
                 const int k = i % E::kLaneParams;

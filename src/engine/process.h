@@ -20,7 +20,8 @@ inline void ExciteBBD::prepare(double sr, int)
     kXySm_ = 1.0f - (float)std::exp(-1.0 / (0.008 * sr));
     xyInit_ = false; xySm_[0] = xySm_[1] = 1.0f;
 #ifndef EXCITEBBD_DESKTOP
-    cpu_.start([this] { return std::string(programName(currentProgram())); });   // excitebbd-cpu.txt (cpu_log.h)
+    cpu_.start([this] { return std::string(programName(currentProgram())); },   // excitebbd-cpu.txt (cpu_log.h)
+               [this](int peakPm) { uiTick(peakPm); });
 #endif
 }
 
@@ -175,6 +176,18 @@ inline void ExciteBBD::process(mpc::ProcessContext& ctx)
             }
         }
         for (int l = 0; l < kLanes; ++l) laneOutMeter_[l] = std::max(lPk[l], laneOutMeter_[l] * mDec);
+        // a send that is up but carries silence does not keep an effect running (it rings out, then idles)
+        {
+            float cPk = 0.0f, dPk = 0.0f, aPk = 0.0f;
+            for (int i = 0; i < n; ++i)
+            {
+                cPk = std::max(cPk, std::fabs(cL_[i]) + std::fabs(cR_[i]));
+                dPk = std::max(dPk, std::fabs(dL_[i]) + std::fabs(dR_[i]));
+                aPk = std::max(aPk, std::fabs(caL_[i]) + std::fabs(caR_[i]));
+            }
+            chOn &= cPk > 1e-8f; dlOn &= dPk > 1e-8f;
+            if (!(caFb || (caEnabled && cauldron_.lid()))) caOn &= aPk > 1e-8f;
+        }
         if (caOn || caTail_ > 0)
         {
             if (caFb) for (int i = 0; i < n; ++i) { caL_[i] = mpc::dsp::softClip(caL_[i]); caR_[i] = mpc::dsp::softClip(caR_[i]); }
@@ -231,12 +244,18 @@ inline void ExciteBBD::process(mpc::ProcessContext& ctx)
         else std::fill(prevDlL_, prevDlL_ + kChunk, 0.0f), std::fill(prevDlR_, prevDlR_ + kChunk, 0.0f);
         dlMeter_ = std::max(dlPk, dlMeter_ * mDec);
         // MASTER REVERB on the whole mix; off: no input, the tail rings out, then idle (not cleared: see master_reverb.h)
-        if (rvOn || rvTail_ > 0)
+        bool rvIn = false;
+        if (rvOn && rvTail_ == 0)
+            for (int i = 0; i < n && !rvIn; ++i) rvIn = std::fabs(sumL_[i]) + std::fabs(sumR_[i]) > 1e-8f;
+        if (rvIn || rvTail_ > 0)
         {
             if (!rvOn) { std::fill(rvL_, rvL_ + n, 0.0f); std::fill(rvR_, rvR_ + n, 0.0f); }
             else { std::copy(sumL_, sumL_ + n, rvL_); std::copy(sumR_, sumR_ + n, rvR_); }
+            float rPk = 0.0f;
+            for (int i = 0; i < n; ++i) rPk = std::max(rPk, std::fabs(rvL_[i]) + std::fabs(rvR_[i]));
             reverb_.process(rvL_, rvR_, sumL_, sumR_, n, rvAmt);
-            rvTail_ = rvOn ? (int)(reverb_.tailSeconds() * sr_) : std::max(0, rvTail_ - n);
+            // on, with a signal: a whole tail ahead; silence (or off): the tail rings out, then the reverb idles
+            rvTail_ = rvOn && rPk > 1e-8f ? (int)(reverb_.tailSeconds() * sr_) : std::max(0, rvTail_ - n);
         }
         float outPk = 0.0f;
         for (int i = 0; i < n; ++i)
@@ -313,3 +332,33 @@ inline void ExciteBBD::publishLive()
         for (int j = 0; j < 3; ++j) gui_.meter[l][j].store(meter_[l][j], r);
     }
 }
+
+#ifndef EXCITEBBD_DESKTOP
+// The MPC skin's live UI state, on cpu_log's worker every 100 ms (not the audio thread). Only a change is sent to the
+// MPC (notifyHostParameterChanged), as Sixteen01's playhead does.
+inline void ExciteBBD::uiTick(int peakPm)
+{
+    // PRESSURE TUBE: the worst block of the last 100 ms, falling 7 points per tick (full to empty in ~1.4 s)
+    loadShown_ = std::max(0.1f * (float)peakPm, loadShown_ - 7.0f);
+    const int step = mpc::clamp((int)std::lround(loadShown_ / 5.0f), 0, 20);
+    if (step != getInt(kCpuLoad)) { set(kCpuLoad, (float)step); notifyHostParameterChanged(kCpuLoad); }
+    // CPU NOTICE: Shown until "Got it" (Dismissed); then notice-seen.txt in the plugin folder keeps it Hidden on this
+    // MPC for good (a preset or project putting another value back is corrected here)
+    const std::string flag = mpc::pluginFolder() + "/notice-seen.txt";
+    if (noticeSeen_ < 0)
+    {
+        FILE* f = std::fopen(flag.c_str(), "r");
+        noticeSeen_ = f ? 1 : 0;
+        if (f) std::fclose(f);
+    }
+    if (noticeSeen_ == 0 && getInt(kNotice) == 2)
+        if (FILE* f = std::fopen(flag.c_str(), "w"))
+        {
+            std::fputs("BBrigadier: the CPU notice was dismissed. Delete this file to see it again.\n", f);
+            std::fclose(f);
+            noticeSeen_ = 1;
+        }
+    const int want = noticeSeen_ == 1 ? 0 : 1;
+    if (getInt(kNotice) != want) { set(kNotice, (float)want); notifyHostParameterChanged(kNotice); }
+}
+#endif

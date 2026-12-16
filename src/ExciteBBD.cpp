@@ -92,6 +92,9 @@ public:
         kHamMix, kHamHard, kHamMass, kHamPos, kHamThud, kHamThudHz,    // (v1.1) EXCITER 1 HAMMER (voice.h HamSet)
         kSmpMix, kSmpFile, kSmpStart, kSmpLen, kSmpKey, kSmpTune,      // (v1.1) EXCITER 1 SAMPLE (voice/sample_player.h)
         kSmp2Mix, kSmp2File, kSmp2Start, kSmp2Len, kSmp2Key, kSmp2Tune, // (v1.1) EXCITER 2 SAMPLE
+        // (v1.2) MPC skin PAGES: which page a MORE tab shows on the MPC screen (the skin reads them through
+        // IndexedEnabling). UI state only: not automatable, hidden from hosts, never read by the sound (isPageParam)
+        kPgExc, kPgOut, kPgMod,
         kLaneParams
     };
     // filter x (0 exciter 1, 1 exciter 2, 2 output): its parameter i (excite::FltParam), and its MODEL
@@ -126,10 +129,17 @@ public:
         kXyX, kXyY,                                                    // (v0.9) XY MORPH: X = lane A <-> B, Y = exciter 1 <-> 2
         kChChip, kChStages, kChComp, kChBleed,                         // (v1.0) BBD Chorus chip bench
         kDlChip, kDlStages, kDlComp, kDlBleed,                         // (v1.0) BBD Delay chip bench
+        kPgFx,                                                         // (v1.2) MPC skin FX MORE page (UI only, see kPgExc)
+        kNotice, kCpuLoad,                                             // (v1.2) MPC: first-load notice, live CPU load (UI only, set by the plugin)
         kNumParams
     };
     static constexpr int kLanes = 2, kVoicesPerLane = 16;
     static int laneIndex(int lane, int k) { return lane * kLaneParams + k; }
+    // an MPC skin page parameter (UI state: no sound reads it; DICE, routings and hosts leave it alone)
+    static constexpr bool isPageParam(int index)
+    {
+        return index >= kPgFx ? index < kNumParams : index >= 0 && index < 2 * kLaneParams && index % kLaneParams >= kPgExc;
+    }
 
     static mpc::PluginInfo makeInfo()
     {
@@ -230,6 +240,7 @@ private:
 
     // ---- parameters ------------------------------------------------------------------------------------------------
     void addLaneParams(int l);
+    static mpc::Param pageParam(const char* id, const char* name, std::initializer_list<const char*> pages);
 
     static int stagesOf(int choice) { return 64 << mpc::clamp(choice, 0, 6); }
 
@@ -284,6 +295,9 @@ private:
     int stateVer_ = 1;                                       // of the state being loaded (beginStateLoad / loadExtraState)
 #ifndef EXCITEBBD_DESKTOP
     excite::CpuLog cpu_;                                     // MPC: excitebbd-cpu.txt next to the plugin
+    void uiTick(int peakPm);                                 // its worker, every 100 ms: kCpuLoad, kNotice
+    float loadShown_ = 0.0f;                                 // (worker only)
+    int noticeSeen_ = -1;                                    // the flag file: -1 not looked yet, 0 absent, 1 there
 #endif
     // what the editor reads (publishLive, end of each process())
     struct Live

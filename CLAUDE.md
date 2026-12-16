@@ -485,3 +485,33 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   GOTCHA: render's findProgram falls back to atoi, so "16 12-String" loads program INDEX 16 (Harpsichord) and a
   renamed preset ("Crunchy Pluck", "Split Bass / Reed" are display names) silently plays Init Pluck: pass display
   names. `pitch 2 1` fails at notes 94 / 100 (inverted, silent) on ef8d657 already: open, not from these fixes.
+- MPC SKIN v1.1 ("draft 3", Eugene 2026-12-15): the old 4x4 grid and widgets in the DESKTOP's flow. The plan (tabs, rows,
+  pages, short names) is tools/mpc_grid_mockup.py (also writes the clickable mockup: tools/build/grid_mockup/);
+  tools/make_mpc_skin.py builds the skin from it (build_all_pages -> G.resolve). 23 tabs; each F-key has a MORE tab whose
+  header page buttons drive a UI-only page param (kPgExc / kPgOut / kPgMod lane, kPgFx global: isPageParam, not
+  automatable, no sound). Q-Links follow a MORE tab's first page only. Eugene's rules: same control kind in the same
+  spot (Return last in its row, MORE pages start with their On switch, GRAIN / HAMMER / SAMPLE start with Mix, BBD chip
+  rows at the bottom).
+  * Text: the MPC draws Titillium Web; a TUI font height = ascent + descent (em 0.657 x height). MEASURE with
+    mpc_font() (Noto Bold is ~1.8x wider: names came out tiny on the device). Names 34, values 34, fader values 30.
+  * A slot with visible_when (every MORE-page slot) carries its own card image: one per widget kind (knob well right,
+    toggle well left, fader / radio plain), else the switch sat on the knob's value well.
+  * A touch's Q-Link handler picked the wrong bank (or none) for any control outside the row's first column on the
+    device: each control's Mouse Down "Q-Link" uses handle "Row", remapped to the row's first parameter.
+  * SHARED_SLOTS: one slot, two params by a switch (BBD FX: Delay Div when Sync, Time when Free; the Q-Link turns Div).
+    Pitch Ramp default 0 (was +5; no preset relied on it).
+  * The MPC draws the Q-Link group frame ON TOP of every component (also over the notice): cannot be hidden.
+  * The tab name has no "switch tab" handler: main-tab pills are painted (same size as MORE page buttons).
+- IDLE CPU (2026-12-15, Belle's Keys idled at 21.6 % on the MPC): reverb / chorus / delay / cauldron (lid open) / tube
+  judged "on" by their knobs and ran on silence. Now each rests once its INPUT is silent (1e-8) and its tail has rung
+  out; the tube after 0.5 s of exact zeros. Device idle 21.6 -> 0.6 %. All presets: 66 / 72 renders bit-identical, the
+  rest differ only from the moment an effect wakes (chorus LFO restarts), largest sample step unchanged (no click).
+  `render cpucase <preset>` (SET= works) times idle / two quick chords / tails per phase.
+- MPC CPU per card (device log): Cello ~1.7 %, Belle's Keys ~4 % (lane B Hi-Fi at 4096 = up to 2x clock; fold = 4x
+  oscillator path; unison 2 doubles cards). Eugene's fix for the preset: A MN3005, B Juno, both 2048, stiffness /
+  brightness 0 (-20 % CPU, -1.2 dB).
+- CPU NOTICE + PRESSURE TUBE (v1.1, MPC only): globals kNotice (Hidden / Shown / Dismissed) and kCpuLoad (0..100 % in
+  5 % steps), UI-only like the page params. cpu_log.h's worker calls ExciteBBD::uiTick() every 100 ms (never the audio
+  thread): load = worst block of 100 ms falling 7 points per tick; the notice is Shown until GOT IT (Dismissed), then
+  <plugin folder>/notice-seen.txt keeps it Hidden. Changes go out with notifyHostParameterChanged (as Sixteen01's
+  playhead). mpc_remote `update` replaces the plugin folder: the flag goes with it (the notice shows again).

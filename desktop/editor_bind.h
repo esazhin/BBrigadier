@@ -196,6 +196,8 @@ inline Frame excFrame()
     f.pages = { { "LANE FX", false }, { "MASTER", false }, { "MOD", true } };
     f.diceExcludeGlobal = { ExciteBBD::kMaster, ExciteBBD::kQuality, ExciteBBD::kSkin, ExciteBBD::kSplit, ExciteBBD::kSplitFade };
     f.diceExcludeLane   = { ExciteBBD::kVoices, ExciteBBD::kKeepLow, ExciteBBD::kEx1On, ExciteBBD::kLaneMute, ExciteBBD::kExcExt, ExciteBBD::kAmpOn, ExciteBBD::kBlend };
+    for (int i = ExciteBBD::kPgFx; i < ExciteBBD::kNumParams; ++i) f.diceExcludeGlobal.push_back(i);   // MPC skin pages (UI only)
+    for (int k = ExciteBBD::kPgExc; k < ExciteBBD::kLaneParams; ++k) f.diceExcludeLane.push_back(k);
     f.diceDefaultLane   = { ExciteBBD::kLevel };                  // OUTPUT/MIX Level Out always defaults to -6.0 dB on Dice rolls
     f.modFirst = ExciteBBD::kMod0; f.modEnd = ExciteBBD::kModEnd;
     f.swaps = { { ExciteBBD::kLfoRate, ExciteBBD::kLfoDiv, ExciteBBD::kLfoMode, 2 }, { ExciteBBD::kLfo2Rate, ExciteBBD::kLfo2Div, ExciteBBD::kLfo2Mode, 2 } };

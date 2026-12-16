@@ -44,7 +44,7 @@ QLINK_PAD = 8                      # uniform gap on all 4 sides -> 0 px asymmetr
 
 KNOB_SIZE = 84
 KNOB_FRAMES = 65
-FADER_W, FADER_H, FADER_FRAMES = 262, 42, 65
+FADER_W, FADER_H, FADER_FRAMES = 262, 48, 65   # (48: SDK 1.2 touch floor)
 BALL_W, BALL_H = 86, 72
 
 SEG_SPECS = {
@@ -52,10 +52,32 @@ SEG_SPECS = {
     3: (82,  [14, 104, 194]),       # 14..96, 104..186, 194..276
     4: (61,  [14, 81, 148, 215]),   # 14..75, 81..142, 148..209, 215..276
 }
-SEG_H = 46
+SEG_H = 48   # (SDK 1.2: touch targets >= 48 px)
 
 # MPC built-in font name (Titillium Web is installed on every MPC)
 MPC_FONT = "Titillium Web"
+# The MPC draws every label in Titillium Web; a label's "height" is ascent + descent (em = 0.657 x height).
+# Measure and preview with that font, not the system sans (Noto Bold is ~1.8x wider: names came out tiny).
+TITILLIUM = {st: os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "external", "mpc-sdk", "tools", "fonts",
+                              f"TitilliumWeb-{st}.ttf") for st in ("SemiBold", "Bold", "Regular")}
+NAME_H = 34      # control names (Eugene 2026-12-15: 22 looked small on the device)
+VALUE_H = 34     # values in the wells (knob / toggle)
+FVALUE_H = 30    # a fader's value, beside its name
+
+
+def mpc_font(height, style="SemiBold"):
+    key = ("mpc", style, height)
+    if key not in _FONT_CACHE:
+        f = ImageFont.truetype(TITILLIUM[style], 1000)
+        a, dsc = f.getmetrics()
+        _FONT_CACHE[key] = ImageFont.truetype(TITILLIUM[style], max(1, round(height * 1000 / (a + dsc))))
+    return _FONT_CACHE[key]
+
+
+def mpc_text(d, box, text, height, style="SemiBold", fill=(255, 255, 255, 255), right=False):
+    """a TUI Label as the MPC lays it out: vertically centred in its box, left or right justified"""
+    x, y, w, h = box
+    d.text((x + w if right else x, y + h / 2), text, font=mpc_font(height, style), fill=fill, anchor="rm" if right else "lm")
 
 # Palette (Steampunk Apothecary)
 COL_BG_HEX     = "ff141b1c"
@@ -654,6 +676,137 @@ def make_segment_buttons(out_dir, sprites, copper_tile, pages, params_by_name):
                 im.save(os.path.join(out_dir, f"seg{n}_{slug}_{state}.png"), optimize=True)
 
 
+def page_button_geometry(n):
+    """MORE tab page buttons: width and x of each, right-aligned in the header (48 px tall touch targets)"""
+    right = SLOT_X[3] + SLOT_W - 22      # clear of the header plate's rounded right edge (10 touched it on the device)
+    bw = min(118, (right - 516) // n - 6)
+    x0 = right - n * (bw + 6) + 6
+    return bw, [x0 + k * (bw + 6) for k in range(n)]
+
+
+def header_pill(sprites, bw, nm, on):
+    """one header pill: a MORE tab's page button, and the same pill for the F-key breadcrumbs of the other tabs"""
+    h = HEADER_Y1 - HEADER_Y0
+    f = get_font(17, "sans_bold")
+    while f.size > 11 and ImageDraw.Draw(Image.new("RGBA", (8, 8))).textlength(nm, font=f) > bw - 30:
+        f = get_font(f.size - 1, "sans_bold")
+    im = Image.new("RGBA", (bw, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 4, bw - 1, h - 5], 6, fill=(124, 84, 38, 240) if on else (22, 16, 12, 225),
+                        outline=(236, 190, 118, 255) if on else (120, 92, 58, 215), width=2)
+    lamp = sprites["lamp_on" if on else "lamp_off"].resize((12, 12), Image.Resampling.LANCZOS)
+    im.alpha_composite(lamp, (8, h // 2 - 6))
+    draw_text_shadow(d, (24 + (bw - 28) // 2, h // 2), nm, f, (RGB_CREAM if on else RGB_MUTED) + (255,), anchor="mm")
+    return im
+
+
+def make_page_buttons(out_dir, sprites, pages):
+    """lamp buttons with the page names baked in, one pair per (width, name)"""
+    for pg in pages:
+        if not getattr(pg, "page_param", None):
+            continue
+        bw, _xs = page_button_geometry(len(pg.page_names))
+        for nm in pg.page_names:
+            for on in (True, False):
+                im = header_pill(sprites, bw, nm, on)
+                im.save(os.path.join(out_dir, f"pgb{bw}_{seg_cap_slug(nm)}_{'on' if on else 'off'}.png"), optimize=True)
+
+
+# ---------------------------------------------------------------------------
+# Pressure tube (live CPU load) and the first-load CPU notice (Eugene 2026-12-15)
+# ---------------------------------------------------------------------------
+TUBE_BOX = (SLOT_X[0], HEADER_Y1 + 3, SLOT_X[3] + SLOT_W - SLOT_X[0], 10)   # in the gap under the header bar
+TUBE_FRAMES = 21                                                           # 0, 5 .. 100 % (the CPU Load choices)
+TUBE_ZONES = ((0.60, (110, 214, 96)), (0.85, (246, 176, 58)), (1.01, (236, 66, 42)))   # green / amber / red by position
+
+
+def make_load_tube(out_path):
+    """the sight glass under the header: dark glass, a glowing fill up to the load, coloured by zone"""
+    w, h = TUBE_BOX[2], TUBE_BOX[3]
+    strip = Image.new("RGBA", (w, h * TUBE_FRAMES), (0, 0, 0, 0))
+    for k in range(TUBE_FRAMES):
+        fr = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(fr)
+        d.rounded_rectangle([0, 0, w - 1, h - 1], h // 2, fill=(14, 10, 8, 235), outline=(150, 112, 64, 230), width=1)
+        for z, _c in TUBE_ZONES[:2]:                       # zone marks etched on the glass
+            x = int(z * (w - 1)); d.line([x, 2, x, h - 3], fill=(150, 112, 64, 200), width=1)
+        fill_w = int(round((w - 4) * k / (TUBE_FRAMES - 1)))
+        x0 = 2
+        for z, col in TUBE_ZONES:
+            x1 = min(2 + fill_w, 2 + int(z * (w - 4)))
+            if x1 > x0:
+                d.rounded_rectangle([x0, 2, x1, h - 3], 3, fill=col + (255,))
+                d.line([x0 + 2, 3, x1 - 2, 3], fill=tuple(min(255, c + 70) for c in col) + (255,), width=1)   # glass highlight
+            x0 = max(x0, x1)
+        strip.alpha_composite(fr, (0, k * h))
+    strip.save(out_path, optimize=True)
+
+
+NOTICE_TITLE = "BBRIGADIER WARNING: PIPES UNDER PRESSURE"
+NOTICE_BODY = [
+    ("p", "BBrigadier emulates analog bucket-brigade circuits, and it sounds majestic. But some configurations need a lot of CPU."),
+    ("h", "If you hear crackles, you can try the following:"),
+    ("b", "Use fewer voices or reduce the Unison parameters."),
+    ("b", "Switch to the Juno or MN3005 BBD chip models (the Hi-Fi model is the heaviest)."),
+    ("b", "Reduce the BBD stages count to 2048 or lower."),
+    ("p", "The pressure tube under the top bar shows the load: green is fine, amber is close to the limit, red means too much."),
+    ("p", "For the full experience, try the CLAP / VST3 version on your computer."),
+]
+NOTICE_PANEL = (60, 24, 1160, 580)      # x y w h inside the 1280 x 628 tab
+NOTICE_BTN = (60 + 1160 - 40 - 260, 24 + 580 - 30 - 64, 260, 64)
+
+
+def wrap_text(d, text, font, width):
+    words, lines, cur = text.split(), [], ""
+    for w_ in words:
+        t = (cur + " " + w_).strip()
+        if d.textlength(t, font=font) <= width or not cur:
+            cur = t
+        else:
+            lines.append(cur); cur = w_
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def make_notice(out_dir, sprites):
+    """the full-tab notice (dimmed screen + a copper panel with the text) and its GOT IT button"""
+    im = Image.new("RGBA", (SCREEN_W, 628), (6, 4, 3, 215))
+    px, py, pw, ph = NOTICE_PANEL
+    draw_rounded_plate(im, (px, py, px + pw, py + ph), sprites["copper_panel_tile"], offset=(31, 17), radius=12,
+                       darken=0.50, border_col=(236, 190, 118, 255), accent_bar=None)
+    d = ImageDraw.Draw(im)
+    for rx, ry in ((px + 12, py + 12), (px + pw - 12, py + 12), (px + 12, py + ph - 12), (px + pw - 12, py + ph - 12)):
+        draw_rivet(d, rx, ry, 2)
+    x, y, tw = px + 40, py + 30, pw - 80
+    ft = mpc_font(44, "Bold")
+    draw_text_shadow(d, (x, y), NOTICE_TITLE, ft, RGB_GOLD_LT + (255,))
+    y += 62
+    fb, fh = mpc_font(32, "Regular"), mpc_font(32, "Bold")
+    for kind, text in NOTICE_BODY:
+        f = fh if kind == "h" else fb
+        indent = 34 if kind == "b" else 0
+        if kind == "p" and y > py + 100:
+            y += 10
+        for ln in wrap_text(d, text, f, tw - indent):
+            if kind == "b":
+                d.ellipse([x + 10, y + 13, x + 20, y + 23], fill=RGB_GOLD + (255,))
+            draw_text_shadow(d, (x + indent, y), ln, f, (RGB_GOLD if kind == "h" else RGB_CREAM) + (255,))
+            y += 41
+    draw_text_shadow(d, (x, py + ph - 30 - 32), "Shown once on this MPC.", mpc_font(26, "Regular"), RGB_MUTED + (255,))
+    if y > NOTICE_BTN[1] - 6:
+        print(f"  notice: text ends at {y}, the button starts at {NOTICE_BTN[1]}", file=sys.stderr)
+    im.save(os.path.join(out_dir, "notice_panel.png"), optimize=True)
+    bw, bh = NOTICE_BTN[2], NOTICE_BTN[3]
+    for on in (True, False):
+        b = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+        db = ImageDraw.Draw(b)
+        db.rounded_rectangle([0, 0, bw - 1, bh - 1], 10, fill=(150, 100, 44, 255) if on else (124, 84, 38, 250),
+                             outline=(250, 214, 140, 255), width=3)
+        draw_text_shadow(db, (bw // 2, bh // 2), "GOT IT", mpc_font(34, "Bold"), RGB_CREAM + (255,), anchor="mm")
+        b.save(os.path.join(out_dir, f"notice_btn_{'on' if on else 'off'}.png"), optimize=True)
+
+
 def make_browser_image(out_path, sprites):
     """Render the 270 x 110 px MPC Sounds Browser image (skins/browser_images/soundsmode.png)
     at 4x supersampling (1080 x 440) for razor-sharp steampunk detail and prominent ExciteBBD title."""
@@ -1121,7 +1274,8 @@ class PageSpec:
         self.artwork = artwork      # optional decoration tag
 
 
-def build_all_pages():
+def build_old_pages():
+    """the v1.0 32-tab plan: no longer built, read only for its widget per control (tools/mpc_grid_mockup.py)"""
     pages = [
         # F1 EXCITE (fnKeyIndex 0)
         PageSpec(0, 0, "A EXC1",   "a_exc1",   "A", "EXCITER 1",        "OSCILLATOR · NOISE · SHAPER · ENVELOPE",   make_exc_rows("", False)),
@@ -1163,6 +1317,76 @@ def build_all_pages():
         PageSpec(5, 5, "MASTER",   "master",   "GLOBAL", "MASTER FX & XY",   "MASTER REVERB · TOUCH XY MORPH PAD",       make_master_rows(),        "master"),
     ]
     return pages
+
+
+# ---------------------------------------------------------------------------
+# THE PLAN (draft 3, Eugene 2026-12-15): tools/mpc_grid_mockup.py plan() - the old 4 x 4 grid in the desktop's order.
+# A MORE tab has pages: its slots show through IndexedEnabling on a lane / global page param (UI state only).
+# ---------------------------------------------------------------------------
+PAGE_PARAM = {"EXCITE": "Exc More Page", "OUTPUT": "Out More Page", "MOD": "Routing Page", "FX": "FX More Page"}
+TAB_PREFIX = {"EXCITE": "EXC ", "RESON": "RESON ", "OUTPUT": "OUTPUT ", "MOD": "MOD "}
+
+
+def build_all_pages(params_by_name):
+    import mpc_grid_mockup as G
+    tabs, pgs = G.resolve(params_by_name)
+    out = []
+    for ti, (fn, sub, lane, title, subtitle, pages, art) in enumerate(tabs):
+        layers = [p for p in pgs if p.tab_index == ti]
+        first = layers[0]
+        name = sub if ("MORE" in sub or fn not in TAB_PREFIX) else TAB_PREFIX[fn] + sub
+        spec = PageSpec(first.fn_idx, first.sub_idx, name[:8] if len(name) > 8 else name, f"t{ti}", lane, title, subtitle,
+                        first.rows, "master" if art == "master" else None)
+        spec.layers = [l.rows for l in layers]
+        spec.page_names = first.page_names
+        spec.page_param = None
+        if len(layers) > 1:
+            spec.page_param = PAGE_PARAM[fn]
+            for k, rows in enumerate(spec.layers):
+                for row in rows:
+                    for sl in row:
+                        if sl.param_name is not None:
+                            sl.visible_when = (spec.page_param, k)
+        add_shared_slots(spec, params_by_name)
+        out.append(spec)
+    return out
+
+
+# One slot, two parameters, picked by a mode switch: (tab, shown param, (switch, its value), other param, (switch, value)).
+# The first is the tab's first layer, so it holds the Q-Link (Eugene 2026-12-15: Delay Sync is on by default and then
+# the delay follows Div; Time did nothing).
+SHARED_SLOTS = [("BBD FX", "Delay Div", ("Delay Sync", 1), "Delay Time", ("Delay Sync", 0))]
+
+
+def add_shared_slots(spec, params_by_name):
+    import copy
+    for tab, first, w1, other, w2 in SHARED_SLOTS:
+        if spec.tab_name != tab:
+            continue
+        for r, row in enumerate(spec.layers[0]):
+            for c, sl in enumerate(row):
+                if sl.param_name not in (first, other):
+                    continue
+                a = copy.copy(sl); a.param_name, a.full, a.label, a.widget = first, first, first, "gauge_uni"
+                b = copy.copy(sl); b.param_name, b.full, b.label, b.widget = other, other, other, "gauge_uni"
+                a.visible_when, b.visible_when = w1, w2
+                row[c] = a
+                extra = [[EMPTY] * 4 for _ in range(4)]
+                extra[r][c] = b
+                spec.layers.append(extra)
+                spec.rows = spec.layers[0]
+
+
+def layer_pages(pages):
+    """one pseudo page per layer (MORE tabs have several), for code that walks page.rows"""
+    import copy
+    res = []
+    for pg in pages:
+        for rows in getattr(pg, "layers", [pg.rows]):
+            q = copy.copy(pg)
+            q.rows = rows
+            res.append(q)
+    return res
 
 
 def resolve_param_name(page, raw_name):
@@ -1489,7 +1713,7 @@ def draw_page_artwork(base, page, sprites, lane_accent):
             draw_rivet(d, rx, ry, r=2)
         # Engraved axis labels & header title
         draw_text_shadow(d, (box_xy[0] + 20, box_xy[1] + 14), "XY MORPH", get_font(15, "serif"), RGB_GOLD_LT + (245,))
-        draw_text_shadow(d, (box_xy[2] - 20, box_xy[1] + 17), "TOUCH OR Q-LINK 1-2", get_font(11, "sans_bold"), RGB_MUTED + (220,), anchor="ra")
+        draw_text_shadow(d, (box_xy[2] - 20, box_xy[1] + 17), "TOUCH OR Q-LINK 5-6", get_font(11, "sans_bold"), RGB_MUTED + (220,), anchor="ra")
         draw_text_shadow(d, (cx_xy, py - 18), "EXC 2", get_font(13, "sans_bold"), RGB_CREAM + (245,), anchor="mm")
         draw_text_shadow(d, (cx_xy, py + ph + 18), "EXC 1", get_font(13, "sans_bold"), RGB_CREAM + (245,), anchor="mm")
         draw_text_shadow(d, (px - 16, cy_xy), "LANE A", get_font(13, "sans_bold"), RGB_CREAM + (245,), anchor="rm")
@@ -1544,40 +1768,28 @@ def render_page_background(out_path, page, all_pages, sprites):
     d = ImageDraw.Draw(bg)
     # Riveted antique-bronze Lane / Global Nameplate (letter-driven identity, no neon tint)
     bx0 = SLOT_X[0] + 12 + lw + 14
-    bx1 = bx0 + 104
-    d.rounded_rectangle([bx0, hy0 + 8, bx1, hy1 - 8], 6, fill=badge_bg + (245,),
-                        outline=(192, 148, 86, 245), width=2)
-    draw_rivet(d, bx0 + 6, hy0 + 14, 1); draw_rivet(d, bx1 - 6, hy0 + 14, 1)
-    draw_rivet(d, bx0 + 6, hy1 - 14, 1); draw_rivet(d, bx1 - 6, hy1 - 14, 1)
-    draw_text_shadow(d, ((bx0 + bx1) // 2, hmid), badge_txt, get_font(15, "serif"),
-                     RGB_CREAM + (255,), anchor="mm")
+    # the lane as big bold lettering, no plate (Eugene 2026-12-15: it lost out to the page pills)
+    f_badge = get_font(28, "serif")
+    bx1 = bx0 + int(d.textlength(badge_txt, font=f_badge))
+    draw_text_shadow(d, (bx0, hmid), badge_txt, f_badge, RGB_CREAM + (255,), anchor="lm")
 
     # Engraved Page Title & Subtitle
-    tx = bx1 + 18
+    tx = bx1 + 20
     draw_text_shadow(d, (tx, hy0 + 6), page.title, get_font(17, "serif"), RGB_GOLD_LT + (255,))
     draw_text_shadow(d, (tx, hy0 + 27), page.subtitle, get_font(11, "sans_bold"), RGB_PARCHMENT + (210,))
+    n_pills = len(page.page_names) if getattr(page, "page_param", None) else len([p for p in all_pages if p.fn_idx == page.fn_idx])
+    text_end = tx + max(d.textlength(page.title, font=get_font(17, "serif")), d.textlength(page.subtitle, font=get_font(11, "sans_bold")))
+    if n_pills > 1 and text_end > page_button_geometry(n_pills)[1][0] - 8:
+        print(f"  header of {page.tab_name}: title ends at {text_end:.0f}, pills start at {page_button_geometry(n_pills)[1][0]}", file=sys.stderr)
 
     # Right-side Sub-Tab Breadcrumb Pills (cohesive antique-bronze patina)
     siblings = [p for p in all_pages if p.fn_idx == page.fn_idx]
-    pill_h = 26
-    pill_y = hmid - pill_h // 2
-    f_pill = get_font(11, "sans_bold")
-    pill_ws = [max(56, int(d.textlength(p.tab_name, font=f_pill)) + 18) for p in siblings]
-    total_pw = sum(pill_ws) + 6 * (len(siblings) - 1)
-    px = SLOT_X[3] + SLOT_W - 14 - total_pw
-    for sib, pw in zip(siblings, pill_ws):
-        active = (sib.sub_idx == page.sub_idx)
-        if active:
-            d.rounded_rectangle([px, pill_y, px + pw, pill_y + pill_h], 5,
-                                fill=(124, 84, 38, 225), outline=(228, 184, 114, 250), width=2)
-            draw_text_shadow(d, (px + pw // 2, pill_y + pill_h // 2), sib.tab_name, f_pill,
-                             RGB_CREAM + (255,), anchor="mm")
-        else:
-            d.rounded_rectangle([px, pill_y, px + pw, pill_y + pill_h], 5,
-                                fill=(22, 16, 12, 195), outline=(108, 84, 54, 175), width=1)
-            d.text((px + pw // 2, pill_y + pill_h // 2), sib.tab_name, font=f_pill,
-                   fill=RGB_MUTED + (210,), anchor="mm")
-        px += pw + 6
+    # (the same pills, size and place as a MORE tab's page buttons; drawn, since a tap cannot switch tabs)
+    if len(siblings) > 1:
+        bw, xs = page_button_geometry(len(siblings))
+        for sib, x in zip(siblings, xs):
+            bg.alpha_composite(header_pill(sprites, bw, sib.tab_name, sib.sub_idx == page.sub_idx), (x, hy0))
+        d = ImageDraw.Draw(bg)
 
     # 4. Horizontal copper pipes connecting active neighboring slots in each row
     for r in range(4):
@@ -1707,7 +1919,9 @@ def button_data(on_image, off_image, button_id, group_size):
 
 
 def control_actions(overlay_name, double_click=True):
-    acts = [action("Mouse Down", "Q-Link", "Data", "")]
+    # A touch selects the Q-Link bank of its ROW: "Row" is remapped per entry to the row's first parameter
+    # (Eugene 2026-12-15 on the device: by its own parameter only the first column picked the right bank)
+    acts = [action("Mouse Down", "Q-Link", "Row", "")]
     if double_click:
         acts.append(action("Double Click", "Show Overlay", "Data", overlay_name))
     acts.append(action("Enter Pressed", "Show Overlay", "Data", overlay_name))
@@ -1727,34 +1941,39 @@ def make_knob_component(image, bipolar=False, focus_col=COL_FOCUS_A, with_card_b
         focus_child(focus_col),
         entry("knob", "Knob", knob_filmstrip_data(image, KNOB_FRAMES),
               f"12 {ky} {KNOB_SIZE} {KNOB_SIZE}", "No", "Show", "Always"),
-        entry("name", "Label", label_data("Name", COL_NAME, 21.0, "SemiBold", "left verticallyCentred"),
-              "106 14 172 34", "No", "Show", "Always"),
-        entry("value", "Label", label_data("Value", COL_VALUE, 26.0, "Bold", "left verticallyCentred"),
+        entry("name", "Label", label_data("Name", COL_NAME, float(NAME_H), "SemiBold", "left verticallyCentred"),
+              "106 8 180 42", "No", "Show", "Always"),
+        entry("value", "Label", label_data("Value", COL_VALUE, float(VALUE_H), "Bold", "left verticallyCentred"),
               "112 53 162 42", "No", "Show", "Always"),
     ]
     return component_definition(control_actions(overlay), children)
 
 
-def make_fader_component(image, focus_col=COL_FOCUS_A):
-    children = [
+def card_bg_child(image="cond_card.png"):
+    return entry("card_bg", "Image", obj(("version", 2), ("imageType", "Regular"), ("colour", "0"), ("image", image)),
+                 f"0 0 {SLOT_W} {SLOT_H}", "No", "Show", "Always")
+
+
+def make_fader_component(image, focus_col=COL_FOCUS_A, with_card_bg=False):
+    children = ([card_bg_child("cond_card_radio.png")] if with_card_bg else []) + [
         focus_child(focus_col),
-        entry("name", "Label", label_data("Name", COL_NAME, 21.0, "SemiBold", "left verticallyCentred"),
-              "14 12 162 34", "No", "Show", "Always"),
-        entry("value", "Label", label_data("Value", COL_VALUE, 23.0, "Bold", "right verticallyCentred"),
-              "176 12 100 34", "No", "Show", "Always"),
+        entry("name", "Label", label_data("Name", COL_NAME, float(NAME_H), "SemiBold", "left verticallyCentred"),
+              "14 6 170 46", "No", "Show", "Always"),
+        entry("value", "Label", label_data("Value", COL_VALUE, float(FVALUE_H), "Bold", "right verticallyCentred"),
+              "176 6 100 46", "No", "Show", "Always"),
         entry("fader", "Knob", knob_filmstrip_data(image, FADER_FRAMES, "Horizontal"),
               f"14 56 {FADER_W} {FADER_H}", "No", "Show", "Always"),
     ]
     return component_definition(control_actions("knob overlay"), children)
 
 
-def make_ball_toggle_component(focus_col=COL_FOCUS_A):
+def make_ball_toggle_component(focus_col=COL_FOCUS_A, with_card_bg=False):
     by = (SLOT_H - BALL_H) // 2
-    children = [
+    children = ([card_bg_child("cond_card_ball.png")] if with_card_bg else []) + [
         focus_child(focus_col),
-        entry("name", "Label", label_data("Name", COL_NAME, 21.0, "SemiBold", "left verticallyCentred"),
-              "16 14 166 34", "No", "Show", "Always"),
-        entry("value", "Label", label_data("Value", COL_VALUE, 26.0, "Bold", "left verticallyCentred"),
+        entry("name", "Label", label_data("Name", COL_NAME, float(NAME_H), "SemiBold", "left verticallyCentred"),
+              "16 8 172 42", "No", "Show", "Always"),
+        entry("value", "Label", label_data("Value", COL_VALUE, float(VALUE_H), "Bold", "left verticallyCentred"),
               "22 53 158 42", "No", "Show", "Always"),
         entry("toggle", "Button", button_data("ball_on.png", "ball_off.png", 1, 1),
               f"192 {by} {BALL_W} {BALL_H}", "No", "Show", "Always"),
@@ -1771,8 +1990,8 @@ def make_radio_component(n, captions, focus_col=COL_FOCUS_A, with_card_bg=False)
                               f"0 0 {SLOT_W} {SLOT_H}", "No", "Show", "Always"))
     children += [
         focus_child(focus_col),
-        entry("name", "Label", label_data("Name", COL_NAME, 21.0, "SemiBold", "left verticallyCentred"),
-              "14 10 262 34", "No", "Show", "Always"),
+        entry("name", "Label", label_data("Name", COL_NAME, float(NAME_H), "SemiBold", "left verticallyCentred"),
+              "14 6 266 44", "No", "Show", "Always"),
     ]
     for i, (cap, x) in enumerate(zip(captions, xs)):
         slug = seg_cap_slug(cap)
@@ -1823,14 +2042,16 @@ def make_xy_puck_png(out_path, size=44):
 def make_conditional_card_pngs(out_dir, sprites):
     """Opaque weathered-copper card PNGs attached to visibleWhen controls so they cleanly
     cover the dark 'INACTIVE IN CURRENT MODE' blanking plate whenever active."""
-    for fname, with_well in (("cond_card.png", True), ("cond_card_radio.png", False)):
+    # the well sits where each widget's value text is, as on the plain tabs' backgrounds
+    for fname, well in (("cond_card.png", (104, 52, 278, 96)), ("cond_card_ball.png", (14, 52, 184, 96)),
+                        ("cond_card_radio.png", None)):
         im = Image.new("RGBA", (SLOT_W, SLOT_H), (0, 0, 0, 0))
         draw_rounded_plate(im, (0, 0, SLOT_W, SLOT_H), sprites["copper_panel_tile"],
                            offset=(45, 21), darken=0.58, border_col=(172, 130, 76, 255),
                            accent_bar=None)
-        if with_well:
+        if well:
             d = ImageDraw.Draw(im)
-            draw_readout_well(d, (104, 52, 278, 96), radius=5, opaque=True)
+            draw_readout_well(d, well, radius=5, opaque=True)
         im.save(os.path.join(out_dir, fname), optimize=True)
 
 
@@ -1852,22 +2073,28 @@ def compute_qlink_rects(page):
 
 def build_tui_and_qlinks(pages, params_by_name):
     # Reusable component definitions
-    radio_groups = collect_radio_groups(pages, params_by_name)
-    defs = [
-        ("valve_uni",       make_knob_component("valve_uni.png", bipolar=False)),
-        ("valve_uni_cond",  make_knob_component("valve_uni.png", bipolar=False, with_card_bg=True)),
-        ("valve_bi",        make_knob_component("valve_bi.png",  bipolar=True)),
-        ("gauge_uni",       make_knob_component("gauge_uni.png", bipolar=False)),
-        ("gauge_uni_cond",  make_knob_component("gauge_uni.png", bipolar=False, with_card_bg=True)),
-        ("gauge_bi",        make_knob_component("gauge_bi.png",  bipolar=True)),
-        ("gauge_bi_cond",   make_knob_component("gauge_bi.png",  bipolar=True, with_card_bg=True)),
-        ("fader_amber",     make_fader_component("fader_amber.png")),
-        ("fader_heat",      make_fader_component("fader_heat.png")),
-        ("fader_color",     make_fader_component("fader_color.png")),
-        ("ball_toggle",     make_ball_toggle_component()),
-    ]
+    import mpc_grid_mockup as G
+    radio_groups = collect_radio_groups(layer_pages(pages), params_by_name)
+    defs = []
+    for cond in (False, True):
+        sfx = "_cond" if cond else ""
+        for k in ("valve_uni", "valve_bi", "gauge_uni", "gauge_bi"):
+            defs.append((k + sfx, make_knob_component(f"{k}.png", bipolar=k.endswith("_bi"), with_card_bg=cond)))
+        for k in ("fader_amber", "fader_heat", "fader_color"):
+            defs.append((k + sfx, make_fader_component(f"{k}.png", with_card_bg=cond)))
+        defs.append(("ball_toggle" + sfx, make_ball_toggle_component(with_card_bg=cond)))
+    meas = ImageDraw.Draw(Image.new("RGBA", (8, 8)))
+    f_name = mpc_font(NAME_H, "SemiBold")
+    room = {"f": 170, "b": 172, "r": 266}
     for (n, captions, cond), comp_name in radio_groups.items():
         defs.append((comp_name, make_radio_component(n, captions, with_card_bg=cond)))
+    bx, by, bw_, bh_ = NOTICE_BTN
+    defs.append(("cpu notice", component_definition([], [
+        entry("panel", "Image", obj(("version", 2), ("imageType", "Regular"), ("colour", "0"), ("image", "notice_panel.png")),
+              f"0 0 {SCREEN_W} 628", "No", "Show", "Always"),
+        entry("got it", "Button", button_data("notice_btn_on.png", "notice_btn_off.png", 2, 3),
+              f"{bx} {by} {bw_} {bh_}", "No", "Show", "Always"),
+    ])))
     defs += [
         ("knob overlay",         make_overlay_component(bipolar=False)),
         ("knob overlay bipolar", make_overlay_component(bipolar=True)),
@@ -1881,9 +2108,16 @@ def build_tui_and_qlinks(pages, params_by_name):
         children = []
         qmap_dict = {f"Q-Link {q}": -1 for q in range(1, 17)}
 
+        # each row's bank: the first parameter of that row on the tab's first page (the one the Q-Links follow)
+        row_handle = {}
         for r in range(4):
+            first = next((sl for sl in page.layers[0][r] if sl.param_name is not None), None)
+            if first is not None:
+                row_handle[r] = f"Parameter {params_by_name[resolve_param_name(page, first.param_name)]['index']}"
+        for li, layer in enumerate(page.layers):
+          for r in range(4):
             for c in range(4):
-                slot = page.rows[r][c]
+                slot = layer[r][c]
                 if slot.param_name is None:
                     continue
                 full_name = resolve_param_name(page, slot.param_name)
@@ -1895,9 +2129,13 @@ def build_tui_and_qlinks(pages, params_by_name):
                 if p.get("choices"):
                     referenced_discrete[pidx] = p["choices"]
 
-                # RowTopDown physical Q-Link mapping: top row = 13..16, bottom row = 1..4
-                qnum = 13 + c - 4 * r
-                qmap_dict[f"Q-Link {qnum}"] = pidx
+                # RowTopDown physical Q-Link mapping: top row = 13..16, bottom row = 1..4 (a MORE tab: its first page)
+                if li == 0:
+                    qmap_dict[f"Q-Link {13 + c - 4 * r}"] = pidx
+                # the name shown: without the lane letter (the header says it), one short name per control
+                shown = G.fit(slot.label, f_name, room.get(slot.widget[0], 180), meas, page.tab_name)
+                if shown != full_name:
+                    handle = f"WithName[{shown}]/{handle}"
 
                 # Optional conditional visibility via IndexedEnabling
                 invalidating = None
@@ -1929,9 +2167,23 @@ def build_tui_and_qlinks(pages, params_by_name):
                     "Yes",
                     "Hide",
                     "Always",
-                    remap=[("Data", handle)],
+                    remap=[("Data", handle), ("Row", row_handle.get(r, f"Parameter {pidx}"))],
                     invalidating=invalidating,
                 ))
+
+        if page.page_param:   # a MORE tab: its page buttons in the header (a radio group on the page param)
+            pp = params_by_name[resolve_param_name(page, page.page_param)]
+            referenced_discrete[pp["index"]] = pp["choices"]
+            n = len(page.page_names)
+            bw, xs = page_button_geometry(n)
+            kids = [entry(f"page {k}", "Button", button_data(f"pgb{bw}_{seg_cap_slug(nm)}_on.png", f"pgb{bw}_{seg_cap_slug(nm)}_off.png", k, n),
+                          f"{x - xs[0]} 0 {bw} {HEADER_Y1 - HEADER_Y0}", "No", "Show", "Always")
+                    for k, (nm, x) in enumerate(zip(page.page_names, xs))]
+            cname = f"pages {page.slug}"
+            defs.append((cname, component_definition([], kids)))
+            children.append(entry("page buttons", cname, obj(("version", 1), ("handleName", "Data")),
+                                  f"{xs[0]} {HEADER_Y0} {xs[-1] + bw - xs[0]} {HEADER_Y1 - HEADER_Y0}", "No", "Show", "Always",
+                                  remap=[("Data", f"Parameter {pp['index']}")]))
 
         if page.artwork == "master":
             px, py, pw, ph = XY_PAD_BOX
@@ -1953,6 +2205,19 @@ def build_tui_and_qlinks(pages, params_by_name):
                 "Always",
             ))
 
+        # the pressure tube (CPU Load, set by the plugin) and, on top of everything, the first-load notice
+        load_idx = params_by_name["CPU Load"]["index"]
+        children.append(entry("load tube", "Image",
+                              obj(("version", 2), ("imageType", "FilmStrip"), ("colour", "0"), ("image", "load_tube.png"),
+                                  ("numFrames", TUBE_FRAMES), ("handleName", f"Parameter {load_idx}")),
+                              " ".join(str(v) for v in TUBE_BOX), "No", "Show", "Always"))
+        referenced_discrete[load_idx] = params_by_name["CPU Load"]["choices"]
+        nidx = params_by_name["CPU Notice"]["index"]
+        referenced_discrete[nidx] = params_by_name["CPU Notice"]["choices"]
+        children.append(entry("cpu notice", "cpu notice", obj(("version", 1), ("handleName", "Data")),
+                              f"0 0 {SCREEN_W} 628", "No", "Hide", "Always",
+                              remap=[("Data", f"Parameter {nidx}")],
+                              invalidating=[f"IndexedEnabling/1/3/Parameter {nidx}"]))
         tab_comp = component_definition([], children, COL_BG_HEX, bg_image=f"bg_{page.slug}.png")
         tabs.append(obj(
             ("version", 1),
@@ -1988,17 +2253,15 @@ def build_tui_and_qlinks(pages, params_by_name):
         ("tabs", tabs),
     )))
 
-    # Program Mode Q-Links (Lane A, 16 knobs — exact from MPC_LAYOUT.md)
+    # Program Mode Q-Links (Eugene 2026-12-15): performance moves over both lanes, as the knobs sit (top row first)
     prog_names = [
-        "A Feedback", "A Fb Track", "A Res Tune", "A Drive",
-        "A Cutoff Out", "A Resonance Out", "A Dry/Wet", "A Level Out",
-        "A Shape", "A Noise Mix", "A Warp", "A Sync",
-        "A Attack", "A Decay", "A Release", "A Rel Damp",
+        "XY X", "XY Y", "A Cutoff Out", "B Cutoff Out",
+        "A Resonance Out", "B Resonance Out", "A Feedback", "B Feedback",
+        "A Shape", "B Shape", "A Heat", "B Heat",
+        "A Rel Damp", "B Rel Damp", "Delay Return", "Reverb Amount",
     ]
-    prog_qlinks = Obj(
-        (f"Q-Link {i + 1}", params_by_name[nm]["index"])
-        for i, nm in enumerate(prog_names)
-    )
+    prog_qlinks = Obj(sorted(((f"Q-Link {13 + k % 4 - 4 * (k // 4)}", params_by_name[nm]["index"]) for k, nm in enumerate(prog_names)),
+                             key=lambda kv: int(kv[0].split()[1])))
 
     qlinks = obj(
         ("version", 4),
@@ -2015,6 +2278,7 @@ def build_tui_and_qlinks(pages, params_by_name):
 # ---------------------------------------------------------------------------
 def render_previews(skins_dir, preview_dir, pages, params_by_name, show_qlinks=True):
     os.makedirs(preview_dir, exist_ok=True)
+    import mpc_grid_mockup as G
     # Cache loaded film-strips and buttons
     imgs = {}
     def load_img(fn):
@@ -2036,8 +2300,7 @@ def render_previews(skins_dir, preview_dir, pages, params_by_name, show_qlinks=T
 
     written = []
     for page in pages:
-        if page.slug not in wanted:
-            continue
+        pass
         im = load_img(f"bg_{page.slug}.png").copy()
         d = ImageDraw.Draw(im)
 
@@ -2058,6 +2321,8 @@ def render_previews(skins_dir, preview_dir, pages, params_by_name, show_qlinks=T
                 p = params_by_name[full_name]
                 val_norm = float(p.get("default", 0.0))
                 disp = str(p.get("display", ""))
+                shown = G.fit(slot.label, mpc_font(NAME_H), {"f": 170, "b": 172, "r": 266}.get(slot.widget[0], 180),
+                              ImageDraw.Draw(im), page.tab_name)
 
                 # Respect visible_when in preview so we see blanking plates too!
                 if slot.visible_when is not None:
@@ -2065,7 +2330,8 @@ def render_previews(skins_dir, preview_dir, pages, params_by_name, show_qlinks=T
                     v_full = resolve_param_name(page, v_raw)
                     if param_choice_idx(v_full) != v_idx:
                         continue
-                    card_img = load_img("cond_card_radio.png" if slot.widget.startswith("radio") else "cond_card.png")
+                    card_img = load_img("cond_card_radio.png" if slot.widget.startswith(("radio", "fader"))
+                                        else "cond_card_ball.png" if slot.widget == "ball_toggle" else "cond_card.png")
                     im.alpha_composite(card_img, (SLOT_X[c], SLOT_Y[r]))
                     d = ImageDraw.Draw(im)
 
@@ -2077,8 +2343,8 @@ def render_previews(skins_dir, preview_dir, pages, params_by_name, show_qlinks=T
                     fr = strip.crop((0, fi * KNOB_SIZE, KNOB_SIZE, (fi + 1) * KNOB_SIZE))
                     im.alpha_composite(fr, (sx + 12, sy + (SLOT_H - KNOB_SIZE) // 2))
                     d = ImageDraw.Draw(im)
-                    d.text((sx + 106, sy + 20), full_name, font=f_name, fill=RGB_PARCHMENT)
-                    d.text((sx + 114, sy + 60), disp, font=f_val, fill=RGB_CREAM)
+                    mpc_text(d, (sx + 106, sy + 8, 180, 42), shown, NAME_H, fill=RGB_PARCHMENT + (255,))
+                    mpc_text(d, (sx + 112, sy + 53, 162, 42), disp, VALUE_H, "Bold", fill=RGB_CREAM + (255,))
 
                 elif slot.widget.startswith("fader_"):
                     strip = load_img(f"{slot.widget}.png")
@@ -2086,23 +2352,23 @@ def render_previews(skins_dir, preview_dir, pages, params_by_name, show_qlinks=T
                     fr = strip.crop((0, fi * FADER_H, FADER_W, (fi + 1) * FADER_H))
                     im.alpha_composite(fr, (sx + 14, sy + 56))
                     d = ImageDraw.Draw(im)
-                    d.text((sx + 14, sy + 18), full_name, font=f_name, fill=RGB_PARCHMENT)
-                    d.text((sx + 276, sy + 18), disp, font=f_fval, fill=RGB_CREAM, anchor="ra")
+                    mpc_text(d, (sx + 14, sy + 6, 170, 46), shown, NAME_H, fill=RGB_PARCHMENT + (255,))
+                    mpc_text(d, (sx + 176, sy + 6, 100, 46), disp, FVALUE_H, "Bold", fill=RGB_CREAM + (255,), right=True)
 
                 elif slot.widget == "ball_toggle":
                     is_on = val_norm >= 0.5
                     btn = load_img("ball_on.png" if is_on else "ball_off.png")
                     im.alpha_composite(btn, (sx + 192, sy + (SLOT_H - BALL_H) // 2))
                     d = ImageDraw.Draw(im)
-                    d.text((sx + 16, sy + 20), full_name, font=f_name, fill=RGB_PARCHMENT)
-                    d.text((sx + 24, sy + 60), disp, font=f_val, fill=RGB_CREAM)
+                    mpc_text(d, (sx + 16, sy + 8, 172, 42), shown, NAME_H, fill=RGB_PARCHMENT + (255,))
+                    mpc_text(d, (sx + 22, sy + 53, 158, 42), disp, VALUE_H, "Bold", fill=RGB_CREAM + (255,))
 
                 elif slot.widget.startswith("radio"):
                     n = int(slot.widget[5:])
                     bw, xs = SEG_SPECS[n]
                     active_i = param_choice_idx(full_name)
                     captions = slot.seg_labels or list(p.get("choices") or [])
-                    d.text((sx + 14, sy + 16), full_name, font=f_name, fill=RGB_PARCHMENT)
+                    mpc_text(d, (sx + 14, sy + 6, 266, 44), shown, NAME_H, fill=RGB_PARCHMENT + (255,))
                     for ci, (cap, bx) in enumerate(zip(captions, xs)):
                         slug = seg_cap_slug(cap)
                         btn = load_img(f"seg{n}_{slug}_{'on' if ci == active_i else 'off'}.png")
@@ -2149,7 +2415,8 @@ def main():
 
     os.makedirs(args.out, exist_ok=True)
     sprites = load_desktop_sprites()
-    pages = build_all_pages()
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    pages = build_all_pages(params_by_name)
 
     print(f"make_mpc_skin: loaded {len(sprites)} sprites, {len(params_by_name)} params, {len(pages)} tabs")
 
@@ -2167,7 +2434,10 @@ def main():
 
     print("  rendering 90-deg ball valve toggles & riveted Edison-lamp segment buttons...")
     make_ball_toggle_images(args.out, sprites)
-    make_segment_buttons(args.out, sprites, sprites["copper_panel_tile"], pages, params_by_name)
+    make_segment_buttons(args.out, sprites, sprites["copper_panel_tile"], layer_pages(pages), params_by_name)
+    make_page_buttons(args.out, sprites, pages)
+    make_load_tube(os.path.join(args.out, "load_tube.png"))
+    make_notice(args.out, sprites)
     make_conditional_card_pngs(args.out, sprites)
     make_xy_puck_png(os.path.join(args.out, "xy_puck.png"))
 
@@ -2176,8 +2446,14 @@ def main():
 
     # 2. Generate 26 bespoke 1280x628 Steampunk page backgrounds
     print(f"  rendering {len(pages)} bespoke 1280x628 Steampunk page backgrounds...")
+    import copy
     for page in pages:
-        render_page_background(os.path.join(args.out, f"bg_{page.slug}.png"), page, pages, sprites)
+        if page.page_param:   # a MORE tab: no plates in the background (each slot brings its own card), page buttons in the header
+            blank = copy.copy(page)
+            blank.rows = [[EMPTY] * 4 for _ in range(4)]
+            render_page_background(os.path.join(args.out, f"bg_{page.slug}.png"), blank, [], sprites)
+        else:
+            render_page_background(os.path.join(args.out, f"bg_{page.slug}.png"), page, pages, sprites)
 
     # 3. Build TUI.json & Q-Links.json
     tui, qlinks = build_tui_and_qlinks(pages, params_by_name)

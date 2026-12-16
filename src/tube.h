@@ -203,6 +203,17 @@ public:
     void process(float* L, float* R, int n)
     {
         const float mDec = std::exp(-(float)n / (0.22f * (float)sr_));
+        // a silent lane (its cards asleep: exact zeros) idles after 0.5 s, once the amp's own ring-out is long gone
+        // (Eugene 2026-12-15: Belle's Keys idled at 21 % on the MPC: tube, chorus and reverb ran on silence)
+        float inPk = 0.0f;
+        for (int i = 0; i < n; ++i) inPk = std::max(inPk, std::max(std::fabs(L[i]), std::fabs(R[i])));
+        quiet_ = inPk < 1e-9f ? std::min(quiet_ + n, 1 << 30) : 0;
+        if (active_ && quiet_ > (int)(0.5 * sr_))
+        {
+            preMeter_ *= mDec; ampMeter_ *= mDec;
+            std::fill(L, L + n, 0.0f); std::fill(R, R + n, 0.0f);
+            return;
+        }
         if (!active_)
         {
             // Exact zero-CPU bypass: still track clean lane peak so VU gauges show live input level
@@ -467,6 +478,7 @@ private:
     float preCharAmt_ = 0.0f, ampCharAmt_ = 0.0f;
     float bassDb_ = 0.0f, midDb_ = 0.0f, trebDb_ = 0.0f;
     bool active_ = false, eqActive_ = false, eqDirty_ = true, smInit_ = false;
+    int quiet_ = 0;                // samples of silent input (the idle check)
 
     float gridAtt_ = 0.01f, gridRel_ = 0.0005f, sagAtt_ = 0.002f, sagRel_ = 0.0002f;
     float filHeat_ = 0.00025f, filCool_ = 0.00007f, xfmrK_ = 0.01f, osLpG_ = 0.5f;

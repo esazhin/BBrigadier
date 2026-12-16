@@ -39,7 +39,7 @@ inline ExciteBBD::ExciteBBD() : mpc::Plugin(makeInfo())
     addParam(mpc::choiceParam("dlmode", "Delay Mode", { "Echo", "Multi-Tap", "Pitch Ramp", "Slap" }, 0));
     addParam(mpc::choiceParam("dltaps", "Tap Pattern", std::vector<std::string>(excite::kTapPatternNames, excite::kTapPatternNames + excite::kNumTapPatterns), 0));
     addParam(mpc::floatParam("dlspread", "Tap Spread", 0.0f, 100.0f, 80.0f, "%", 0));
-    addParam(mpc::floatParam("dlramp",  "Pitch Ramp", excite::BbdShifter::kMaxDown, excite::BbdShifter::kMaxUp, 5.0f, "st", 1));
+    addParam(mpc::floatParam("dlramp",  "Pitch Ramp", excite::BbdShifter::kMaxDown, excite::BbdShifter::kMaxUp, 0.0f, "st", 1));   // default 0 (Eugene 2026-12-15; was +5)
     addParam(mpc::logParam  ("dlslap",  "Slap Time", (float)excite::BbdDelay::kSlapMinMs, (float)excite::BbdDelay::kSlapMaxMs, 90.0f, "ms", 0));
     addParam(mpc::floatParam("dlswell", "Delay Swell", 0.0f, 100.0f, 0.0f, "%", 0));
     addParam(mpc::choiceParam("skin", "Skin", { "Steamworks", "Steampunk", "Digital" }, 0));
@@ -88,7 +88,27 @@ inline ExciteBBD::ExciteBBD() : mpc::Plugin(makeInfo())
     addParam(mpc::choiceParam("dlstages", "Delay Stages",     { "512", "1024", "2048", "4096", "8192" }, 3));
     addParam(mpc::floatParam ("dlcomp",   "Delay Compander",  0.0f, 100.0f, 0.0f, "%", 0));
     addParam(mpc::floatParam ("dlbleed",  "Delay Bleed",      0.0f, 100.0f, 0.0f, "%", 0));
+    addParam(pageParam("pgfx", "FX More Page", { "Chorus", "Delay", "Cauldron" }));   // (v1.2) MPC skin page, UI only
+    // (v1.2, Eugene 2026-12-15) MPC only, both UI state the plugin sets itself (cpu_log.h's worker, uiTick()):
+    // the first-load CPU notice (Shown until "Got it" = Dismissed, then a flag file keeps it Hidden for good) and the
+    // header's pressure tube (this instance's share of the block time, peak with a fall, in 5 % steps)
+    addParam(pageParam("notice", "CPU Notice", { "Hidden", "Shown", "Dismissed" }));
+    {
+        std::vector<std::string> pc;
+        for (int k = 0; k <= 20; ++k) pc.push_back(std::to_string(5 * k) + " %");
+        mpc::Param p = mpc::choiceParam("cpuload", "CPU Load", pc, 0);
+        p.automatable = false;
+        addParam(p);
+    }
     addPrograms();
+}
+
+// an MPC skin page choice (UI state): not automatable (the CLAP wrapper hides it from hosts)
+inline mpc::Param ExciteBBD::pageParam(const char* id, const char* name, std::initializer_list<const char*> pages)
+{
+    mpc::Param p = mpc::choiceParam(id, name, std::vector<std::string>(pages.begin(), pages.end()), 0);
+    p.automatable = false;
+    return p;
 }
 
 inline void ExciteBBD::addLaneParams(int l)
@@ -292,4 +312,8 @@ inline void ExciteBBD::addLaneParams(int l)
             P_(floatParam (id[5], n[5], -24.0f, 24.0f, 0.0f, "st", 1));
         }
     }
+    // (v1.2) MPC skin pages: the page a MORE tab shows on the MPC screen (UI state only; tools/mpc_grid_mockup.py)
+    P_(pageParam("pgexc", "Exc More Page", { "Osc", "Filter 1", "Filter 2", "Grain", "Hammer", "Sample" }));
+    P_(pageParam("pgout", "Out More Page", { "Filter", "Voice" }));
+    P_(pageParam("pgmod", "Routing Page",  { "1-4", "5-8", "9-12", "13-16" }));
 }
