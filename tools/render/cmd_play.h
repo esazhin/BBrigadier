@@ -131,7 +131,7 @@ static int cmdPlay(const std::string& cmd, int argc, char** argv)
     if (cmd == "chord" && argc >= 5)
     {   // chord <program> <out.wav> <notes...>: held 4 s (HOLD=s, VEL=velocity) together, then 2 s release
         Host h(std::getenv("SR") ? std::atof(std::getenv("SR")) : 48000.0);   // SR=sample rate (default 48000)
-        h.e.setProgram(findProgram(h.e, argv[2])); h.e.reset();
+        usePreset(h.e, argv[2]); h.e.reset();                               // a name, a number or an .mdpreset
         applySet(h.e);
         std::vector<mpc::MidiEvent> on, off;
         const int vel = std::getenv("VEL") ? std::atoi(std::getenv("VEL")) : 100;   // VEL=1..127 (default 100)

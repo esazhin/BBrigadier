@@ -360,5 +360,6 @@ inline void ExciteBBD::uiTick(int peakPm)
         }
     const int want = noticeSeen_ == 1 ? 0 : 1;
     if (getInt(kNotice) != want) { set(kNotice, (float)want); notifyHostParameterChanged(kNotice); }
+    diceTick();
 }
 #endif

@@ -94,7 +94,7 @@ inline uint64_t Ui::stateHash() const
     uint64_t hsh = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { hsh ^= v; hsh *= 1099511628211ull; };
     for (int i = 0; i < h_.numParams(); ++i) { const float v = h_.getNorm(i); uint32_t b; std::memcpy(&b, &v, 4); mix(b); }
-    mix((uint64_t)h_.program()); mix((uint64_t)listOpen_); mix((uint64_t)(hover_ + 7)); mix((uint64_t)(drag_ + 3)); mix((uint64_t)lane_); mix((uint64_t)tab_ + 100); mix((uint64_t)mapSrc_ + 300); mix((uint64_t)(dicePos_ + 1) + 400); for (int g : gpage_) mix((uint64_t)g + 500);
+    mix((uint64_t)h_.program()); mix((uint64_t)listOpen_); mix((uint64_t)listScroll_ + 900); mix((uint64_t)(hover_ + 7)); mix((uint64_t)(drag_ + 3)); mix((uint64_t)lane_); mix((uint64_t)tab_ + 100); mix((uint64_t)mapSrc_ + 300); mix((uint64_t)(dicePos_ + 1) + 400); for (int g : gpage_) mix((uint64_t)g + 500);
     if (h_.srcLevel) for (int s : f_.gridSources) { const float v = h_.srcLevel(s); if (v == v) mix((uint64_t)(v * 64.0f) + 900u * (uint64_t)s); }
     if (h_.meter && page() == 0)
     {

@@ -2,7 +2,7 @@
 # build_win.sh - Cross-compile Windows x86_64 BBrigadier.vst3 + BBrigadier.clap from Linux
 # using MinGW-w64 + clap-wrapper + static Windows Cairo (zero external DLLs).
 #   sh desktop/build_win.sh           -> desktop/build-win/out/{CLAP,VST3}
-#   sh desktop/build_win.sh dist      -> also packages dist/bbrigadier-1.1.0-win64.zip
+#   sh desktop/build_win.sh dist      -> also packages dist/bbrigadier-1.1.1-win64.zip
 set -eu
 
 D=$(cd "$(dirname "$0")" && pwd)
@@ -29,7 +29,7 @@ echo "==> Checking PE DLL imports (must be standard Windows DLLs only):"
 x86_64-w64-mingw32-objdump -p "$VST3_BIN" | grep "DLL Name:" || true
 
 if [ "${1:-}" = "dist" ]; then
-  VER="1.1.0"
+  VER="1.1.1"
   STAGE=$(mktemp -d)
   trap 'rm -rf "$STAGE"' EXIT
   mkdir -p "$STAGE/Content/Presets" "$STAGE/Content/Samples" "$STAGE/Licenses"
@@ -48,7 +48,7 @@ if [ "${1:-}" = "dist" ]; then
   if [ -f "$R/external/mpc-sdk/LICENSE" ]; then cp "$R/external/mpc-sdk/LICENSE" "$STAGE/Licenses/LICENSE-MPC-SDK.txt"; fi
   if [ -f "$R/external/sst-filters/LICENSE.md" ]; then cp "$R/external/sst-filters/LICENSE.md" "$STAGE/Licenses/LICENSE-GPL-3.0-sst.txt"; fi
   cat > "$STAGE/README-Windows.txt" <<'EOF'
-BBrigadier 1.1.0 (Windows x86_64 - VST3 & CLAP)
+BBrigadier 1.1.1 (Windows x86_64 - VST3 & CLAP)
 ===============================================
 
 Installation:

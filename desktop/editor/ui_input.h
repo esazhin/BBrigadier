@@ -14,7 +14,7 @@ inline void Ui::mouseDown(double x, double y, int button, bool shift)
     if (listOpen_) { pickFromList(x, y); return; }
     if (in(prevR_, x, y)) { stepProgram(-1); return; }
     if (in(nextR_, x, y)) { stepProgram(+1); return; }
-    if (in(nameR_, x, y)) { listOpen_ = true; return; }
+    if (in(nameR_, x, y)) { openList(); return; }
     if (in(diceR_, x, y))
     {
         if (x < diceR_.x + 28.0) diceBack();
@@ -113,6 +113,7 @@ inline void Ui::mouseDown(double x, double y, int button, bool shift)
 
 inline void Ui::mouseDrag(double x, double y)
 {
+    if (listDrag_) { listScrollTo(y); return; }
     if (drag_ < 0) return;
     if (dragMod_)
     {
@@ -148,6 +149,7 @@ inline void Ui::mouseDrag(double x, double y)
 
 inline void Ui::mouseUp()
 {
+    listDrag_ = false;
     if (drag_ >= 0 && dragMod_) h_.setModDepth(lane_, mapSrc_, ctls_[(size_t)drag_].id, 0.0f, 2);
     else if (drag_ >= 0 && ctls_[(size_t)drag_].kind == Kind::XYPad) { h_.gesture(idOf(ctls_[(size_t)drag_]), false); h_.gesture(ctls_[(size_t)drag_].id2, false); }
     else if (drag_ >= 0) h_.gesture(idOf(ctls_[(size_t)drag_]), false);
@@ -156,7 +158,7 @@ inline void Ui::mouseUp()
 
 inline void Ui::wheel(double x, double y, int dir, bool shift)
 {
-    if (listOpen_) return;
+    if (listOpen_) { listScroll_ = std::clamp(listScroll_ - 3 * dir, 0, listMaxScroll()); return; }
     if (in(nameR_, x, y) || in(prevR_, x, y) || in(nextR_, x, y)) { stepProgram(-dir); return; }
     const int c = hit(x, y);
     if (c < 0 || ctls_[(size_t)c].id < 0) return;
@@ -190,13 +192,32 @@ inline void Ui::stepProgram(int dir)
     h_.setProgram(((h_.program() + dir) % n + n) % n);
 }
 
+inline void Ui::openList()
+{
+    listOpen_ = true; listDrag_ = false;
+    listScroll_ = std::clamp(h_.program() - listRows() / 2, 0, listMaxScroll());   // the current preset in view
+}
+
+inline void Ui::listScrollTo(double y)
+{
+    const Rect b = listBarRect();
+    const double t = std::clamp((y - b.y) / std::max(1.0, b.h), 0.0, 1.0);
+    listScroll_ = std::clamp((int)std::lround(t * h_.numPrograms() - listRows() / 2.0), 0, listMaxScroll());
+}
+
 inline void Ui::pickFromList(double x, double y)
 {
     const Rect r = listRect();
+    if (listScrolls())
+    {
+        const Rect b = listBarRect();
+        if (in({ b.x - 4, b.y, b.w + 8, b.h }, x, y)) { listDrag_ = true; listScrollTo(y); return; }   // stays open
+    }
     listOpen_ = false;
     if (!in(r, x, y)) return;
-    const int k = (int)((y - r.y - 6) / 30);
-    if (k >= 0 && k < h_.numPrograms()) h_.setProgram(k);
+    const int row = (int)((y - r.y - 6) / kListRow);
+    const int k = listScroll_ + row;
+    if (row >= 0 && row < listRows() && k < h_.numPrograms()) h_.setProgram(k);
 }
 
 } // namespace ebui

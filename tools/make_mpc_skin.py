@@ -700,6 +700,18 @@ def header_pill(sprites, bw, nm, on):
     return im
 
 
+# < DICE > on the MASTER tab's header (Eugene 2026-12-18): BACK / DICE set the Dice param to Back / Roll; the plugin
+# rolls (src/engine/dice.h, the desktop editor's algorithm) and puts it back to Ready, so a pill lights for one tick
+DICE_PILLS = (("BACK", 2), ("DICE", 1))      # (label, Dice param value)
+
+
+def make_dice_pills(out_dir, sprites):
+    bw, _xs = page_button_geometry(len(DICE_PILLS))
+    for nm, _v in DICE_PILLS:
+        for on in (True, False):
+            header_pill(sprites, bw, nm, on).save(os.path.join(out_dir, f"dice_{nm.lower()}_{'on' if on else 'off'}.png"), optimize=True)
+
+
 def make_page_buttons(out_dir, sprites, pages):
     """lamp buttons with the page names baked in, one pair per (width, name)"""
     for pg in pages:
@@ -2185,6 +2197,19 @@ def build_tui_and_qlinks(pages, params_by_name):
                                   f"{xs[0]} {HEADER_Y0} {xs[-1] + bw - xs[0]} {HEADER_Y1 - HEADER_Y0}", "No", "Show", "Always",
                                   remap=[("Data", f"Parameter {pp['index']}")]))
 
+        if page.artwork == "master":   # the DICE / BACK pills (where a MORE tab has its page buttons)
+            dp = params_by_name["Dice"]
+            referenced_discrete[dp["index"]] = dp["choices"]
+            bw, xs = page_button_geometry(len(DICE_PILLS))
+            ng = len(dp["choices"])
+            kids = [entry(f"dice {nm.lower()}", "Button", button_data(f"dice_{nm.lower()}_on.png", f"dice_{nm.lower()}_off.png", v, ng),
+                          f"{x - xs[0]} 0 {bw} {HEADER_Y1 - HEADER_Y0}", "No", "Show", "Always")
+                    for (nm, v), x in zip(DICE_PILLS, xs)]
+            defs.append(("dice pills", component_definition([], kids)))
+            children.append(entry("dice pills", "dice pills", obj(("version", 1), ("handleName", "Data")),
+                                  f"{xs[0]} {HEADER_Y0} {xs[-1] + bw - xs[0]} {HEADER_Y1 - HEADER_Y0}", "No", "Show", "Always",
+                                  remap=[("Data", f"Parameter {dp['index']}")]))
+
         if page.artwork == "master":
             px, py, pw, ph = XY_PAD_BOX
             idx_x = params_by_name["XY X"]["index"]
@@ -2436,6 +2461,7 @@ def main():
     make_ball_toggle_images(args.out, sprites)
     make_segment_buttons(args.out, sprites, sprites["copper_panel_tile"], layer_pages(pages), params_by_name)
     make_page_buttons(args.out, sprites, pages)
+    make_dice_pills(args.out, sprites)
     make_load_tube(os.path.join(args.out, "load_tube.png"))
     make_notice(args.out, sprites)
     make_conditional_card_pngs(args.out, sprites)

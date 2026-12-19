@@ -194,11 +194,7 @@ inline Frame excFrame()
                        { E::kDlDiv, E::kDlMode, notSlap }, { E::kDlFb, E::kDlMode, notSlap }, { E::kDlTone, E::kDlMode, notSlap } };
     }
     f.pages = { { "LANE FX", false }, { "MASTER", false }, { "MOD", true } };
-    f.diceExcludeGlobal = { ExciteBBD::kMaster, ExciteBBD::kQuality, ExciteBBD::kSkin, ExciteBBD::kSplit, ExciteBBD::kSplitFade };
-    f.diceExcludeLane   = { ExciteBBD::kVoices, ExciteBBD::kKeepLow, ExciteBBD::kEx1On, ExciteBBD::kLaneMute, ExciteBBD::kExcExt, ExciteBBD::kAmpOn, ExciteBBD::kBlend };
-    for (int i = ExciteBBD::kPgFx; i < ExciteBBD::kNumParams; ++i) f.diceExcludeGlobal.push_back(i);   // MPC skin pages (UI only)
-    for (int k = ExciteBBD::kPgExc; k < ExciteBBD::kLaneParams; ++k) f.diceExcludeLane.push_back(k);
-    f.diceDefaultLane   = { ExciteBBD::kLevel };                  // OUTPUT/MIX Level Out always defaults to -6.0 dB on Dice rolls
+    // < DICE >: what a roll changes is the engine's (src/engine/dice.h, shared with the MPC skin)
     f.modFirst = ExciteBBD::kMod0; f.modEnd = ExciteBBD::kModEnd;
     f.swaps = { { ExciteBBD::kLfoRate, ExciteBBD::kLfoDiv, ExciteBBD::kLfoMode, 2 }, { ExciteBBD::kLfo2Rate, ExciteBBD::kLfo2Div, ExciteBBD::kLfo2Mode, 2 } };
     f.faderMeters = { { ExciteBBD::kExcLevel, 0 }, { ExciteBBD::kEx2Level, 1 } };
@@ -225,6 +221,8 @@ inline EditorHost bindEngine(ExciteBBD* e, std::function<void(int, float)> setNo
         return -1;
     };
     h.mappable = [e](int k) { return e->canMap(k); };
+    h.diceKeeps = [e](int i) { return e->diceKeeps(i); };
+    h.diceRoll = [e](std::vector<float>& v, uint32_t& rng) { e->diceRoll(v, rng); };
     h.modDepth = [e, slotOf](int lane, int src, int k) {
         const int m = slotOf(lane, src, k);
         return m < 0 ? NAN : e->get(E::laneIndex(lane, E::modDep(m))) * 0.01f;

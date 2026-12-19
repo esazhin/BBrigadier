@@ -33,28 +33,113 @@ static int cmdStress(const std::string& cmd, int argc, char** argv)
         std::printf("%d failures\n", fails);
         return fails ? 1 : 0;
     }
+    if (cmd == "dicechain" && argc >= 3)
+    {   // dicechain <preset | x.mdpreset>: each lane's estimated level after exciters / resonator / output filter
+        Host h; usePreset(h.e, argv[2]); applySet(h.e);
+        std::vector<float> v((size_t)h.e.numParams());
+        for (int i = 0; i < h.e.numParams(); ++i) v[(size_t)i] = h.e.getNormalised(i);
+        for (int l = 0; l < 2; ++l)
+        {
+            float lv[3]; h.e.diceChain(v, l, lv);
+            std::printf("lane %c: exciters %6.1f dB  resonator %6.1f dB  output filter %6.1f dB\n", 'A' + l, lv[0], lv[1], lv[2]);
+        }
+        return 0;
+    }
+    if (cmd == "dicesurvey")
+    {   // dicesurvey [n] [quiet dB] [seed]: n DICE rolls (ExciteBBD::diceRoll), each playing C3 G3 C4 E4 (3 s held, 1 s off);
+        // level = the loudest 50 ms RMS. A roll under the quiet line gets each GROUP of controls (both lanes) put back
+        // to defaults in turn: the groups that bring it back (+15 dB and over the line) are what silenced it.
+        using E = ExciteBBD;
+        const int nRolls = argc >= 3 ? std::max(1, std::atoi(argv[2])) : 200;
+        const double quiet = argc >= 4 ? std::atof(argv[3]) : -40.0;
+        uint32_t rng = argc >= 5 ? (uint32_t)std::strtoul(argv[4], nullptr, 0) | 1u : 0x5EED2026u;   // [seed]
+        if (const char* t = std::getenv("DICE_STAGE")) ExciteBBD::diceStageDb = (float)std::atof(t);  // the audible-path lines
+        if (const char* t = std::getenv("DICE_TOTAL")) ExciteBBD::diceTotalDb = (float)std::atof(t);
+        auto measure = [&](const std::vector<float>& v) {
+            Host h;
+            for (int i = 0; i < h.e.numParams(); ++i) h.e.setNormalised(i, v[(size_t)i]);
+            std::vector<float> L, R;
+            std::vector<mpc::MidiEvent> on, off;
+            for (int n : { 48, 55, 60, 64 }) { on.push_back(mpc::MidiEvent::noteOn(0, n, 100, 0)); off.push_back(mpc::MidiEvent::noteOff(0, n, 0)); }
+            h.run(L, R, (int)(3 * h.sr), on); h.run(L, R, (int)h.sr, off);
+            const size_t W = (size_t)(0.05 * h.sr);
+            double best = 0;
+            for (size_t s0 = 0; s0 + W <= L.size(); s0 += W)
+            {
+                double x = 0; for (size_t i = s0; i < s0 + W; ++i) x += 0.5 * ((double)L[i] * L[i] + (double)R[i] * R[i]);
+                best = std::max(best, x / (double)W);
+            }
+            return 10 * std::log10(best + 1e-20);
+        };
+        struct Group { const char* name; std::vector<const char*> pre; };
+        const std::vector<Group> groups = {
+            { "output filter", { "of" } }, { "exciter filters", { "f1", "f2" } }, { "fb cut", { "fbcut", "lfbcut" } },
+            { "input cut", { "incut" } }, { "exciter levels", { "exlvl", "x2lvl", "x2on", "heat", "color" } },
+            { "exciter envs", { "edly", "eatt", "edec", "esus", "erel", "evel", "x2dly", "x2att", "x2dec", "x2sus", "x2rel", "x2vel" } },
+            { "amp env", { "adly", "aatt", "adec", "asus", "arel", "avel", "aamt" } }, { "mix", { "mix" } },
+            { "resonator", { "fb", "rdamp", "stages", "bbd", "rtune", "rfine", "pol", "stiff", "bright", "drive", "hiss" } },
+            { "exciter osc", { "exshape", "extune", "exfine", "exnoise", "nrate", "x2shape", "x2tune", "x2fine", "x2noise", "x2nrate",
+                               "exwarp", "exsync", "exfold", "x2warp", "x2sync", "x2fold" } },
+            { "sample", { "smp" } }, { "hammer", { "ham" } }, { "grain", { "gr" } },
+            { "tube", { "pretube", "predrv", "tbass", "tmid", "ttreb", "amptube", "ampdrv", "tpres", "tsag" } },
+            { "cauldron", { "sendca", "ca" } }, { "xy", { "xyx", "xyy" } }, { "lane mode", { "mode" } },
+            { "routings", { "msrc", "mdst", "mdep", "m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8" } },
+            { "lfos", { "l1", "l2", "lshape", "lrate", "lpitch", "lfbcut", "epitch" } },
+            { "chorus / delay / reverb", { "ch", "dl", "rv", "send" } },
+        };
+        Host ref;
+        const int np = ref.e.numParams();
+        std::vector<std::string> ids((size_t)np);
+        for (int i = 0; i < np; ++i) { ids[(size_t)i] = ref.e.param(i).id; if (ids[(size_t)i].rfind("b_", 0) == 0) ids[(size_t)i] = ids[(size_t)i].substr(2); }
+        std::vector<int> hits(groups.size(), 0);
+        int nQuiet = 0, unexplained = 0;
+        std::vector<int> hist(8, 0);
+        for (int r = 0; r < nRolls; ++r)
+        {
+            Host h;
+            h.e.set(E::laneIndex(0, E::kVoices), 6.0f); h.e.set(E::laneIndex(1, E::kVoices), 6.0f);
+            std::vector<float> v((size_t)np);
+            for (int i = 0; i < np; ++i) v[(size_t)i] = h.e.getNormalised(i);
+            h.e.diceRoll(v, rng);
+            const double lv = measure(v);
+            hist[(size_t)std::clamp((int)((-lv) / 10.0), 0, 7)]++;
+            if (lv >= quiet) continue;
+            ++nQuiet;
+            std::string why;
+            for (size_t g = 0; g < groups.size(); ++g)
+            {
+                std::vector<float> w = v;
+                for (int i = 0; i < np; ++i)
+                {
+                    if (h.e.diceKeeps(i)) continue;
+                    bool m = false;
+                    for (const char* pfx : groups[g].pre) m |= ids[(size_t)i].rfind(pfx, 0) == 0;
+                    if (m) w[(size_t)i] = h.e.param(i).toNormalised(h.e.param(i).def);
+                }
+                const double lw = measure(w);
+                if (lw > quiet && lw > lv + 15.0) { ++hits[g]; why += std::string(" [") + groups[g].name + " " + std::to_string((int)std::lround(lw)) + "]"; }
+            }
+            if (why.empty()) { ++unexplained; why = " (no single group)"; }
+            if (std::getenv("DICE_DUMP"))   // the quiet roll's values (id = plain), for a closer look
+                for (int i = 0; i < np; ++i)
+                    if (!h.e.diceKeeps(i) && std::strstr(std::getenv("DICE_DUMP"), ids[(size_t)i].substr(0, 2).c_str()))
+                        std::printf("    %s%s = %g\n", i >= E::kLaneParams && i < 2 * E::kLaneParams ? "b_" : "", ids[(size_t)i].c_str(), h.e.param(i).toPlain(v[(size_t)i]));
+            std::printf("roll %3d: %6.1f dB%s\n", r, lv, why.c_str()); std::fflush(stdout);
+        }
+        std::printf("\nlevels (loudest 50 ms):");
+        for (int k = 0; k < 8; ++k) std::printf("  %s%d..%d dB: %d", k == 7 ? "<" : "", -10 * k, -10 * (k + 1), hist[(size_t)k]);
+        std::printf("\n%d of %d rolls under %.0f dB; restored by:\n", nQuiet, nRolls, quiet);
+        for (size_t g = 0; g < groups.size(); ++g) if (hits[g]) std::printf("  %-24s %d\n", groups[g].name, hits[g]);
+        std::printf("  %-24s %d\n", "(no single group)", unexplained);
+        return 0;
+    }
     if (cmd == "randomroll")
     {
-        // Wavestate-style < DICE > safety test: 200 full-range random rolls (same exclusions + canMap() mod slots),
+        // Wavestate-style < DICE > safety test: 200 full-range random rolls (ExciteBBD::diceRoll: the editor's and the MPC's),
         // playing a chord + pitch bend + release. Verifies zero NaNs/Infs/runaways and checks pre-clip headroom.
         using E = ExciteBBD;
         const int nRolls = argc >= 3 ? std::max(1, std::atoi(argv[2])) : 200;
         uint32_t rng = 0xD1CE2026u;
-        auto nxt = [&]() { uint32_t x = rng; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return rng = x ? x : 1u; };
-        auto flt = [&]() { return (float)(nxt() >> 8) * (1.0f / 16777216.0f); };
-        auto isExcluded = [&](int i) {
-            if (i == E::kMaster || i == E::kQuality || i == E::kSkin || i == E::kSplit || i == E::kSplitFade) return true;
-            if (E::isPageParam(i)) return true;   // MPC skin pages: UI only (and the rolls stay the same as before them)
-            if (i < 2 * E::kLaneParams)
-            {
-                const int k = i % E::kLaneParams;
-                if (k == E::kVoices || k == E::kKeepLow || k == E::kEx1On || k == E::kLaneMute || k == E::kExcExt || k == E::kAmpOn || k == E::kBlend) return true;
-            }
-            return false;
-        };
-        auto isDefaulted = [&](int i) {
-            return i < 2 * E::kLaneParams && (i % E::kLaneParams) == E::kLevel;
-        };
         int fails = 0, loudCount = 0;
         float worstPreClip = 0.0f, worstClipped = 0.0f;
         int worstRoll = -1;
@@ -63,42 +148,12 @@ static int cmdStress(const std::string& cmd, int argc, char** argv)
             Host h;
             h.e.set(E::laneIndex(0, E::kVoices), 6.0f);
             h.e.set(E::laneIndex(1, E::kVoices), 6.0f);
-            std::vector<int> mappable;
-            for (int k = 0; k < E::kLaneParams; ++k) if (h.e.canMap(k)) mappable.push_back(k);
-
+            // the engine's own roll (engine/dice.h): what the desktop editor and the MPC skin do
             const int np = h.e.numParams();
-            for (int i = 0; i < np; ++i)
-            {
-                if (isExcluded(i)) continue;
-                if (isDefaulted(i)) { h.e.set(i, h.e.param(i).def); continue; }
-                if (i < 2 * E::kLaneParams)
-                {
-                    const int k = i % E::kLaneParams;
-                    if (k >= E::kMod0 && k < E::kModEnd) continue;
-                }
-                const auto& p = h.e.param(i);
-                float nv = flt();
-                if (p.kind == mpc::Param::Kind::Bool) nv = (nxt() & 1u) ? 1.0f : 0.0f;
-                else if (p.kind == mpc::Param::Kind::Choice) nv = (float)(nxt() % (uint32_t)p.choices.size()) / (float)std::max(1, (int)p.choices.size() - 1);
-                else if (p.kind == mpc::Param::Kind::Int) { const int st = (int)(p.max - p.min) + 1; nv = (float)(nxt() % (uint32_t)st) / (float)std::max(1, st - 1); }
-                h.e.setNormalised(i, nv);
-            }
-            for (int l = 0; l < 2; ++l)
-            {
-                for (int m = 0; m < excite::kModSlots; ++m)
-                {
-                    const int iSrc = E::laneIndex(l, E::modSrc(m));
-                    const int iDst = E::laneIndex(l, E::modDst(m));
-                    const int iDep = E::laneIndex(l, E::modDep(m));
-                    if ((nxt() & 1u) == 0u) { h.e.set(iSrc, 0.0f); h.e.set(iDst, -1.0f); h.e.set(iDep, 0.0f); }
-                    else
-                    {
-                        const int src = 1 + (int)(nxt() % (uint32_t)(excite::kNumModSrc - 1));
-                        const int dst = mappable[nxt() % (uint32_t)mappable.size()];
-                        h.e.set(iSrc, (float)src); h.e.set(iDst, (float)dst); h.e.set(iDep, (flt() * 2.0f - 1.0f) * 100.0f);
-                    }
-                }
-            }
+            std::vector<float> v((size_t)np);
+            for (int i = 0; i < np; ++i) v[(size_t)i] = h.e.getNormalised(i);
+            h.e.diceRoll(v, rng);
+            for (int i = 0; i < np; ++i) if (!h.e.diceKeeps(i)) h.e.setNormalised(i, v[(size_t)i]);
             // Pass 1: measure pre-soft-clip peak at -24 dB master (15.85x scale back to 0 dB)
             h.e.set(E::kMaster, -24.0f);
             std::vector<float> L, R;

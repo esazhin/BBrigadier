@@ -25,7 +25,7 @@ public:
     void mouseDrag(double x, double y);
     void mouseUp();
     void wheel(double x, double y, int dir, bool shift);
-    void escape() { listOpen_ = false; mapSrc_ = 0; }
+    void escape() { listOpen_ = false; listDrag_ = false; mapSrc_ = 0; }
     bool hover(double x, double y);
     void setLane(int l) { tab_ = std::clamp(l, 0, tabs() - 1); if (tab_ < f_.lanes) lane_ = tab_; }
 
@@ -126,19 +126,26 @@ private:
     void stepSelector(int id, int dir, int st, bool wrap);
     void stepProgram(int dir);
     // ---- < DICE > Wavestate-style full-range randomizer (with 32-step roll history, writes via host gestures) ----
-    uint32_t diceNext() { uint32_t x = diceRng_; x ^= x << 13; x ^= x >> 17; x ^= x << 5; return diceRng_ = x ? x : 1u; }
-    float diceFloat() { return (float)(diceNext() >> 8) * (1.0f / 16777216.0f); }
     bool diceExcluded(int id) const;
-    bool diceDefaulted(int id) const;
     std::vector<float> capturePatch() const;
     void applyPatch(const std::vector<float>& snap);
     void diceRoll();
     void diceBack();
+    // The preset list: drops from the name box, stays inside the window; rows past its height scroll (wheel or the
+    // bar on its right edge: click or drag).
+    static constexpr double kListRow = 30, kListBar = 14;
     Rect listRect() const
     {
         const int n = h_.numPrograms();
-        return { nameR_.x, nameR_.y + nameR_.h + 4, nameR_.w, std::min((double)H - 70, n * 30.0 + 12) };
+        const double y0 = nameR_.y + nameR_.h + 4;
+        return { nameR_.x, y0, nameR_.w, std::min((double)H - 16 - y0, n * kListRow + 12) };
     }
+    int listRows() const { return std::max(1, (int)((listRect().h - 12) / kListRow)); }
+    int listMaxScroll() const { return std::max(0, h_.numPrograms() - listRows()); }
+    bool listScrolls() const { return listMaxScroll() > 0; }
+    Rect listBarRect() const { const Rect r = listRect(); return { r.x + r.w - kListBar - 4, r.y + 6, kListBar, r.h - 12 }; }
+    void openList();
+    void listScrollTo(double y);
     void pickFromList(double x, double y);
 
     static void rrect(cairo_t* cr, double x, double y, double w, double h, double r)
@@ -224,7 +231,8 @@ private:
     std::vector<std::vector<float>> diceHist_;
     int dicePos_ = -1;
     uint32_t diceRng_ = 0x51A7E29Du;
-    bool listOpen_ = false, fine_ = false;
+    bool listOpen_ = false, fine_ = false, listDrag_ = false;
+    int listScroll_ = 0;
     std::vector<int> gpage_;
     std::vector<GTab> gtabR_;
     int drag_ = -1, hover_ = -1, lane_ = 0, tab_ = 0, mapSrc_ = 0;

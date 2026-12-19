@@ -131,6 +131,7 @@ public:
         kDlChip, kDlStages, kDlComp, kDlBleed,                         // (v1.0) BBD Delay chip bench
         kPgFx,                                                         // (v1.2) MPC skin FX MORE page (UI only, see kPgExc)
         kNotice, kCpuLoad,                                             // (v1.2) MPC: first-load notice, live CPU load (UI only, set by the plugin)
+        kDice,                                                         // (v1.2) MPC skin DICE / BACK pills: Ready / Roll / Back (UI only)
         kNumParams
     };
     static constexpr int kLanes = 2, kVoicesPerLane = 16;
@@ -217,6 +218,33 @@ public:
     int debugStack(int note) const { int c = 0; for (auto& v : lanes_[0].v) c += v.gate() && v.note() == note; return c; }
     int debugCardOf(int note) const { for (int i = 0; i < kVoicesPerLane; ++i) if (lanes_[0].v[i].gate() && lanes_[0].v[i].note() == note) return i; return -1; }
     bool canMap(int k) const { return mappable(k); }      // the editor: can a routing target lane parameter k
+    // < DICE > (engine/dice.h), shared by the desktop editor and the MPC skin
+    bool diceKeeps(int id) const;                          // never rolled, never restored by Back
+    void diceRoll(std::vector<float>& norm, uint32_t& rng) const;   // every param's normalised value in, the roll out
+    void diceAudible(std::vector<float>& norm, uint32_t& rng) const;    // (diceRoll) the audible-path rules
+    struct DiceSpec { double p[3][32]; };                  // a note's harmonics (C3 / C4 / C5) through the lane
+    static double diceF0(int n);
+    static DiceSpec diceSaw();
+    static float diceLevelDb(const DiceSpec& s);           // A-weighted, against the bare saw
+    template <class F> static void diceBand(DiceSpec& s, const F& loHi);
+    static void diceFilter(DiceSpec& s, const excite::FltSet& f);
+    void diceChain(const std::vector<float>& norm, int lane, float lv[3]) const;   // the lane's level after each stage
+    void diceChainAt(const std::vector<float>& norm, int lane, const float* off, float lv[3]) const;   // (routing offsets)
+    static constexpr int kDiceTries = 8;
+    static inline float diceStageDb = -15.0f, diceTotalDb = -25.0f;   // (tuned with render dicesurvey: DICE_STAGE= DICE_TOTAL=)
+    // a roll history: [0] = the patch before the first roll, then each roll; Back walks down, a roll after Back
+    // drops the rolls above it
+    struct DiceHistory
+    {
+        static constexpr size_t kMax = 32;
+        std::vector<std::vector<float>> rolls;
+        int pos = -1;
+        uint32_t rng = 0x51A7E29Du;
+    };
+#if !defined(EXCITEBBD_DESKTOP) || defined(EXCITEBBD_MPC_DSP)      // the MPC, and render_mpc's tests of it
+    void diceTick();                                       // (cpu_log's worker, uiTick) the skin's DICE / BACK pills
+    DiceHistory diceHist_;                                 // (worker only)
+#endif
 
 private:
     static constexpr int kChunk = 256;
@@ -335,6 +363,7 @@ private:
 #include "engine/panel.h"
 #include "engine/notes.h"
 #include "engine/process.h"
+#include "engine/dice.h"
 
 #ifndef EXCITEBBD_DESKTOP
 MPC_PLUGIN_ENTRY(ExciteBBD)

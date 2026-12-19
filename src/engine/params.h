@@ -100,6 +100,7 @@ inline ExciteBBD::ExciteBBD() : mpc::Plugin(makeInfo())
         p.automatable = false;
         addParam(p);
     }
+    addParam(pageParam("dice", "Dice", { "Ready", "Roll", "Back" }));   // (v1.2) MPC skin DICE / BACK pills (engine/dice.h)
     addPrograms();
 }
 

@@ -56,7 +56,7 @@ struct Engine : public ExciteBBD
 const char* const kFeatures[] = { CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, CLAP_PLUGIN_FEATURE_STEREO, nullptr };
 
 const clap_plugin_descriptor_t kDesc = {
-    CLAP_VERSION_INIT, "org.excitebbd.excitebbd", "BBrigadier", "esazhin", "", "", "", "1.1.0",
+    CLAP_VERSION_INIT, "org.excitebbd.excitebbd", "BBrigadier", "esazhin", "", "", "", "1.1.1",
     "Exciter / bucket-brigade resonator synth: 2 lanes x 8 voice cards, 2 exciters per voice", kFeatures,
 };
 

@@ -7,7 +7,7 @@ The ECHON 6 was used as an architectural reference; BBrigadier contains no code 
 CLAP/VST3 plugin and as a native Akai MPC plugin.
 
 **Download**: the latest builds (MPC, Linux and Windows CLAP / VST3) are on the
-[GitHub releases page](https://github.com/esazhin/BBrigadier/releases/latest). Current version: **1.1.0**.
+[GitHub releases page](https://github.com/esazhin/BBrigadier/releases/latest). Current version: **1.1.1**.
 
 **Up to 32 voices: 2 lanes x 16 voice cards, 2 exciters per voice** (UB-Xa-style voice cards: one panel per lane, every card
 its own components).
@@ -120,6 +120,18 @@ The parameter list the host shows follows the same order. Headless screenshots: 
 The factory bank includes plucked, bowed, struck, and sustained instruments, including Harpsichord, BBroads, Brassiano,
 Drum Resonator - Ext In, and Grand BBDiano. Crunchy Pluck uses the tube stages and is level-matched to the other factory
 presets. Browse the complete bank from the plugin preset selector.
+
+## Release 1.1.1
+
+- **Fix: Bitwig and other hosts that run several instances in one process** no longer crash when an editor window
+  closes (the editor now draws each frame in memory).
+- **DICE on the MPC**: DICE and BACK pills in the MASTER tab header; desktop and MPC share one algorithm.
+- **DICE rolls stay audible**: it follows the signal through exciters, resonator and output filter and rerolls any
+  stage that would silence the patch; exciter levels start at 50 %, XY is left alone, and the Cauldron is switched on
+  whenever its mix is used.
+- **Preset list** stays inside the plugin window and scrolls (wheel or scrollbar).
+
+One UI-only parameter (Dice) was appended; existing projects and automation are unaffected.
 
 ## Release 1.1.0
 

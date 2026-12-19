@@ -1,4 +1,4 @@
-BBrigadier 1.1.0 (Linux x86_64 - CLAP)
+BBrigadier 1.1.1 (Linux x86_64 - CLAP)
 ======================================
 
 Installation:

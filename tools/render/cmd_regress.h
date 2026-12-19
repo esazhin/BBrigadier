@@ -868,6 +868,75 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             std::snprintf(b, sizeof b, "%d page params, %s", pages, a0 == a1 ? "bit-identical" : "SOUND CHANGED");
             check(a0 == a1 && hidden && pages == 2 * (E::kLaneParams - E::kPgExc) + (E::kNumParams - E::kPgFx) && rms(a0, 0, a0.size()) > 1e-4, "MPC skin pages: UI only (no sound, no automation)", b);
         }
+        {   // DICE audible-path rules (engine/dice.h): over 1000 rolls every lane passes the chain check, exciters are
+            // 50..100 %, XY untouched, a cauldron in use is on (and dense enough when a lane is mostly cauldron)
+            Host h;
+            const int np = h.e.numParams();
+            std::vector<float> base((size_t)np);
+            for (int i = 0; i < np; ++i) base[(size_t)i] = h.e.getNormalised(i);
+            uint32_t rng = 0xA0D1B1Eu;
+            int bad = 0, worstRoll = -1; float worst = 1e9f;
+            auto P = [&](const std::vector<float>& v, int i) { return h.e.param(i).toPlain(v[(size_t)i]); };
+            for (int r = 0; r < 1000; ++r)
+            {
+                std::vector<float> v = base;
+                h.e.diceRoll(v, rng);
+                bool ok = v[(size_t)E::kXyX] == base[(size_t)E::kXyX] && v[(size_t)E::kXyY] == base[(size_t)E::kXyY];
+                for (int l = 0; l < 2; ++l)
+                {
+                    float lv[3]; h.e.diceChain(v, l, lv);
+                    if (lv[2] < worst) { worst = lv[2]; worstRoll = r; }
+                    ok &= lv[2] >= ExciteBBD::diceTotalDb;
+                    ok &= P(v, E::laneIndex(l, E::kExcLevel)) >= 50.0f && P(v, E::laneIndex(l, E::kEx2Level)) >= 50.0f;
+                }
+                const float caMix = std::max(P(v, E::laneIndex(0, E::kSendCa)), P(v, E::laneIndex(1, E::kSendCa)));
+                ok &= caMix <= 0.0f || P(v, E::kCaOn) >= 0.5f;
+                if (!ok && bad == 0)
+                    for (int l = 0; l < 2; ++l)
+                    {
+                        float lv[3]; h.e.diceChain(v, l, lv);
+                        std::printf("     roll %d lane %d: %.4f %.4f %.4f dB, levels %.5f %.5f, xy %d\n", r, l, lv[0], lv[1], lv[2],
+                                    P(v, E::laneIndex(l, E::kExcLevel)), P(v, E::laneIndex(l, E::kEx2Level)),
+                                    (int)(v[(size_t)E::kXyX] == base[(size_t)E::kXyX]));
+                    }
+                bad += !ok;
+            }
+            std::snprintf(b, sizeof b, "%d of 1000 rolls break a rule, quietest lane %.1f dB (roll %d)", bad, worst, worstRoll);
+            check(bad == 0, "dice: audible-path rules", b);
+        }
+#ifdef EXCITEBBD_MPC_DSP
+        {   // MPC skin DICE / BACK (engine/dice.h via uiTick): a roll moves the sound, the Dice param goes back to Ready,
+            // kept params stay, no Hi-Fi / long chains on the MPC, BACK walks the history down to the original patch
+            Host h;
+            const int np = h.e.numParams();
+            auto snap = [&] { std::vector<float> v((size_t)np); for (int i = 0; i < np; ++i) v[(size_t)i] = h.e.getNormalised(i); return v; };
+            h.e.set(E::kMode, 2.0f);                                      // Channel: never rolled out of
+            const std::vector<float> orig = snap();
+            int moved = 0, keptMoved = 0, heavy = 0, notReady = 0, modeMoved = 0;
+            for (int r = 0; r < 20; ++r)
+            {
+                h.e.set(E::kDice, 1.0f); h.e.diceTick();
+                const std::vector<float> v = snap();
+                notReady += h.e.getInt(E::kDice) != 0;
+                for (int i = 0; i < np; ++i)
+                {
+                    if (v[(size_t)i] == orig[(size_t)i]) continue;
+                    if (h.e.diceKeeps(i) && i != E::kDice) ++keptMoved; else ++moved;
+                }
+                for (int l = 0; l < 2; ++l) heavy += h.e.getInt(E::laneIndex(l, E::kBbdChip)) == 3 || h.e.getInt(E::laneIndex(l, E::kStages)) > 5;
+                heavy += h.e.getInt(E::kChChip) == 3 || h.e.getInt(E::kDlChip) == 3 || h.e.getInt(E::kDlStages) > 3;
+                modeMoved += h.e.getInt(E::kMode) != 2;
+            }
+            for (int r = 0; r < 40; ++r) { h.e.set(E::kDice, 2.0f); h.e.diceTick(); }
+            const std::vector<float> back = snap();
+            int diff = 0;
+            for (int i = 0; i < np; ++i) diff += back[(size_t)i] != orig[(size_t)i];
+            std::snprintf(b, sizeof b, "%d values moved, kept moved %d, heavy %d, not ready %d, mode %d, back diff %d",
+                          moved, keptMoved, heavy, notReady, modeMoved, diff);
+            check(moved > 20 * 100 && keptMoved == 0 && heavy == 0 && notReady == 0 && modeMoved == 0 && diff == 0,
+                  "MPC dice: roll / back (engine/dice.h)", b);
+        }
+#endif
         std::printf("%d failures\n", fails);
         return fails ? 1 : 0;
     }

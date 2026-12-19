@@ -22,6 +22,8 @@ struct EditorHost
     std::function<void(int)> setProgram;
     // modulation routings (lane-local parameter k): can it be a target, the depth of src -> k (NAN: none), set / remove
     std::function<bool(int)> mappable;
+    std::function<bool(int)> diceKeeps;                   // < DICE >: the engine's rules (src/engine/dice.h)
+    std::function<void(std::vector<float>&, uint32_t&)> diceRoll;
     std::function<float(int, int, int)> modDepth;               // (lane, src, k) -> -1..1 or NAN
     std::function<void(int, int, int, float, int)> setModDepth; // (lane, src, k, depth, phase: 0 begin, 1 move, 2 end, 3 remove)
     std::function<std::string(int)> modSrcName;
@@ -83,9 +85,6 @@ struct Frame
     std::vector<std::pair<int, int>> srcModes; // source -> its mode switch (lane-local), shown under the map button
     std::vector<std::pair<int, int>> faderMeters; // fader (lane-local id) -> a level meter beside its track
     // < DICE > randomizer config: exclusions + lane params reset to default + lane-local mod slot range
-    std::vector<int> diceExcludeGlobal;
-    std::vector<int> diceExcludeLane;
-    std::vector<int> diceDefaultLane;
     int modFirst = -1, modEnd = -1;
 };
 

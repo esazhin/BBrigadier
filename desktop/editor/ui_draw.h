@@ -580,13 +580,29 @@ inline void Ui::drawList(cairo_t* cr)
     rrect(cr, r.x, r.y, r.w, r.h, 8);
     cairo_set_source_rgb(cr, spMode ? 0.11 : 0.15, spMode ? 0.135 : 0.155, spMode ? 0.14 : 0.18); cairo_fill_preserve(cr);
     cairo_set_source_rgb(cr, spMode ? 0.80 : 0.93, spMode ? 0.65 : 0.62, spMode ? 0.38 : 0.25); cairo_set_line_width(cr, 1.3); cairo_stroke(cr);
-    for (int k = 0; k < h_.numPrograms(); ++k)
+    const bool bar = listScrolls();
+    const double rowW = r.w - 12 - (bar ? kListBar + 6 : 0);
+    cairo_save(cr);
+    cairo_rectangle(cr, r.x + 2, r.y + 2, r.w - 4, r.h - 4); cairo_clip(cr);
+    const int k1 = std::min(h_.numPrograms(), listScroll_ + listRows());
+    for (int k = listScroll_; k < k1; ++k)
     {
-        const double y = r.y + 6 + k * 30;
-        if (k == h_.program()) { rrect(cr, r.x + 6, y, r.w - 12, 28, 5); cairo_set_source_rgb(cr, spMode ? 0.82 : 0.93, spMode ? 0.65 : 0.62, spMode ? 0.36 : 0.25); cairo_fill(cr); cairo_set_source_rgb(cr, 0.08, 0.07, 0.05); }
+        const double y = r.y + 6 + (k - listScroll_) * kListRow;
+        if (k == h_.program()) { rrect(cr, r.x + 6, y, rowW, 28, 5); cairo_set_source_rgb(cr, spMode ? 0.82 : 0.93, spMode ? 0.65 : 0.62, spMode ? 0.36 : 0.25); cairo_fill(cr); cairo_set_source_rgb(cr, 0.08, 0.07, 0.05); }
         else cairo_set_source_rgb(cr, spMode ? 0.92 : 0.88, spMode ? 0.88 : 0.89, spMode ? 0.80 : 0.92);
         text(cr, h_.programName(k), r.x + 20, y + 20, 15, k == h_.program(), -1);
     }
+    if (bar)
+    {
+        const Rect b = listBarRect();
+        const int n = h_.numPrograms();
+        rrect(cr, b.x, b.y, b.w, b.h, b.w / 2); cairo_set_source_rgba(cr, 1, 1, 1, 0.08); cairo_fill(cr);
+        const double th = std::max(24.0, b.h * listRows() / (double)n);
+        const double ty = b.y + (b.h - th) * listScroll_ / (double)listMaxScroll();
+        rrect(cr, b.x + 2, ty, b.w - 4, th, (b.w - 4) / 2);
+        cairo_set_source_rgb(cr, spMode ? 0.80 : 0.93, spMode ? 0.65 : 0.62, spMode ? 0.38 : 0.25); cairo_fill(cr);
+    }
+    cairo_restore(cr);
 }
 
 } // namespace ebui
