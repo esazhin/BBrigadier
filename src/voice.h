@@ -73,7 +73,7 @@ public:
         for (int k = 0; k < 2; ++k) { env_[k].reset(); osc_[k].reset(); nHold_[k] = 0; nPh_[k] = 0; }
         ampEnv_.reset();
         fbLp_ = fbOut_ = hpX_ = hpY_ = fbNow_ = fbStep_ = 0.0f;
-        clockNow_ = clockStep_ = 0.0; pitchNow_ = -1.0f; gate_ = false; active_ = false; peak_ = 0.0f; fadeLeft_ = 0; riseLeft_ = 0; pendChirp_ = false; panSlow_ = false;
+        clockNow_ = clockStep_ = 0.0; pitchNow_ = -1.0f; gate_ = false; active_ = false; peak_ = sigPk_ = 0.0f; fadeLeft_ = 0; riseLeft_ = 0; pendChirp_ = false; panSlow_ = false;
         lfoPh_ = 0.5f + 0.5f * tol_[kTLfoPh]; lfoHold_ = 0.0f; lfo2Ph_ = 0.5f - 0.5f * tol_[kTLfoPh]; lfo2Hold_ = 0.0f; cur_ = nullptr; drift_ = driftTarget_ = 0.0f; driftCount_ = 0;
         wyNow_[0] = wyNow_[1] = 1.0f;
         for (int c = 0; c < 3; ++c) { vcoW_[c] = vcoT_[c] = vcoJ_[c] = 0.0f; vcoN_[c] = 0; }
@@ -181,7 +181,7 @@ public:
         }
         if (retrigger && stagesNow_ != stagesSel_) { stagesNow_ = stagesSel_; bbd_.resizeKeep(stagesNow_); clockNow_ = 0.0; }
         quietSamples_ = 0;
-        gate_ = true; active_ = true; peak_ = 1.0f; ctrl_ = 0;   // (ctrl_ 0: the first sample runs a control step)
+        gate_ = true; active_ = true; peak_ = sigPk_ = 1.0f; ctrl_ = 0;   // (ctrl_ 0: the first sample runs a control step)
         relMute_ = 1.0f;
         gran_[0].noteOn(); gran_[1].noteOn();                         // GRAIN: a new capture
         setEnvTimes(s);                                               // set envelope delays/times before gateOn so Delay stage starts on the first note
@@ -681,7 +681,9 @@ private:
         clockNow_ += clockStep_;
         fbNow_ += fbStep_;
         // hiss & clock bleed follow the voice (a closing VCA): they fade with the loop after note off, so the card can sleep
-        const float actGate = gate_ ? 1.0f : std::min(1.0f, peak_ * 30.0f);
+        // (with BLEED on, the level they follow is the voice WITHOUT the bleed: it used to hold its own gate open after
+        // note off - an endless whine at the clock's pitch, Eugene's Night Bees)
+        const float actGate = gate_ ? 1.0f : std::min(1.0f, (s.bbdBleed > 0.0f ? sigPk_ : peak_) * 30.0f);
         const float hiss = s.hiss * 0.004f * rng_.nextBipolar() * actGate;
         float bbdIn = x + fbOut_ + hiss;
         if (s.bbdComp > 0.0f) bbdIn = comp_.compress(bbdIn, s.bbdComp);
@@ -714,6 +716,7 @@ private:
         // (HAMMER: the wave it launches reaches the bridge at once - heard with the loop's output, not one loop trip later)
         const float out = dc_.process((1.0f - s.mix) * exc + s.mix * (y + bleed + hamDirect_)) + thud;
         peak_ = std::max(std::fabs(out), peak_ * kPeak_);
+        sigPk_ = std::max(std::fabs(out - s.mix * bleed), sigPk_ * kPeak_);
         // OUTPUT FILTER: the finished voice (dry exciter + resonator), with its own envelope
         flt_[2].envStep();
         float o = out;
@@ -788,7 +791,7 @@ private:
     const LaneSet* cur_ = nullptr;           // the panel this card plays: the lane's, or mod_ when routings apply
     LaneSet mod_;
     int driftCount_ = 0;
-    float gL_ = 0, gR_ = 0, gLt_ = 0, gRt_ = 0, peak_ = 0;
+    float gL_ = 0, gR_ = 0, gLt_ = 0, gRt_ = 0, peak_ = 0, sigPk_ = 0;
     bool snapPan_ = true, pendOff_ = false;
     int fadeLen_ = 384, fadeLeft_ = 0, pendVel_ = 100, riseLen_ = 480, riseLeft_ = 0;
     bool pendChirp_ = false, panSlow_ = false, starting_ = false, panDirty_ = false;

@@ -125,6 +125,7 @@ presets. Browse the complete bank from the plugin preset selector.
 
 - **Fix: Bitwig and other hosts that run several instances in one process** no longer crash when an editor window
   closes (the editor now draws each frame in memory).
+- **Fix: BBD clock bleed ends with the note.** At high settings it could hold itself open and whine forever.
 - **DICE on the MPC**: DICE and BACK pills in the MASTER tab header; desktop and MPC share one algorithm.
 - **DICE rolls stay audible**: it follows the signal through exciters, resonator and output filter and rerolls any
   stage that would silence the patch; exciter levels start at 50 %, XY is left alone, and the Cauldron is switched on

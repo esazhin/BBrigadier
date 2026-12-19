@@ -520,3 +520,8 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   surface live on the X server per connection and one editor's close freed them through the wrong one
   (RenderBadGlyph / RenderFreeGlyphs -> Xlib's default handler exits). window_x11.h now draws each frame into an
   image surface and blits it: never draw text straight onto an xlib surface.
+- BBD BLEED NEVER ENDED (2026-12-19, Eugene's Night Bees: a high whine that never stops): the bleed's gate after note off
+  followed the card's peak, which INCLUDED the bleed, at a loop gain > 1 (30 x the bleed's level): it held itself open, at
+  44.1 kHz for every key from ~D#4 up (-48 dB each; which keys depends on the clock divider, so on the sample rate).
+  Now the gate follows the voice without the bleed (Voice::sigPk_); in chorus / delay the bleed goes to the output only,
+  never into the feedback. Anything gated by a level must not be part of that level. Test tails at 44100 too.

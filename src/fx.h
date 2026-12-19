@@ -89,8 +89,9 @@ public:
                 y[s] = line_[s].tick(bIn, clock);
                 if (compAmt_ > 0.0f) y[s] = comp_[s].expand(y[s], compAmt_);
                 y[s] = rc_[s][1].process(rc_[s][0].process(y[s], mpc::dsp::SVF::Mode::Lowpass), mpc::dsp::SVF::Mode::Lowpass);
-                if (bleedAmt_ > 0.0f) y[s] += line_[s].clockBleed(clock, bleedAmt_, actGate);
                 fb_[s] = fbAmt_ * mpc::dsp::fastTanh(fbLp_[s].process(y[s]));
+                // (after the feedback tap: fed back, the bleed would hold its own gate open and never stop)
+                if (bleedAmt_ > 0.0f) y[s] += line_[s].clockBleed(clock, bleedAmt_, actGate);
             }
             oL[i] += ret * y[0]; oR[i] += ret * y[1];
             ++cnt_;
@@ -246,6 +247,7 @@ public:
         for (auto& f : aa_) f.reset();
         for (auto& a : rc_) for (auto& f : a) f.reset();
         for (auto& a : rcOut_) for (auto& f : a) f.reset();
+        for (auto& a : rcBl_) for (auto& f : a) f.reset();
         for (auto& p : shift_) p.reset();
         fb_[0] = fb_[1] = 0.0f; msNow_ = -1.0; trackCnt_ = 0; duckEnv_ = 0.0f; actEnv_ = 0.0f;
         det_ = swFast_ = swSlow_ = 0.0f; swG_ = 1.0f; swPh_ = 1.0f; swState_ = 0; swArmed_ = true;
@@ -332,7 +334,7 @@ public:
             if ((trackCnt_++ & 31) == 0)
             {
                 const float fc = (float)std::min(0.4 * clock * sr_ * 0.5, 0.45 * sr_);
-                for (int s = 0; s < 2; ++s) { aa_[s].set(fc, 0.3f); rc_[s][0].set(fc, 0.3f); rc_[s][1].set(fc, 0.3f); }   // ~Butterworth
+                for (int s = 0; s < 2; ++s) { aa_[s].set(fc, 0.3f); rc_[s][0].set(fc, 0.3f); rc_[s][1].set(fc, 0.3f); rcBl_[s][0].set(fc, 0.3f); rcBl_[s][1].set(fc, 0.3f); }   // ~Butterworth
                 if (mode_ == kMultiTap) for (auto& a : rcOut_) { a[0].set(fc, 0.3f); a[1].set(fc, 0.3f); }
                 if (swellMs_ > 0.0f) lookahead();
             }
@@ -352,6 +354,7 @@ public:
                     y[s] = lineTick(s, aa_[s].process(in, mpc::dsp::SVF::Mode::Lowpass), clock);
                     y[s] = rc_[s][1].process(rc_[s][0].process(y[s], mpc::dsp::SVF::Mode::Lowpass), mpc::dsp::SVF::Mode::Lowpass);
                 }
+                if (bleedAmt_ > 0.0f) for (int s = 0; s < 2; ++s) y[s] += bleed(s, clock);
                 if (ping_) std::swap(y[0], y[1]);
             }
             else if (mode_ == kPitchRamp)
@@ -360,6 +363,7 @@ public:
                     y[s] = lineTick(s, shift_[s].process(aa_[s].process(x[s], mpc::dsp::SVF::Mode::Lowpass)), clock);
                     y[s] = rc_[s][1].process(rc_[s][0].process(y[s], mpc::dsp::SVF::Mode::Lowpass), mpc::dsp::SVF::Mode::Lowpass);
                     fb_[s] = fbAmt_ * mpc::dsp::fastTanh(hp_[s].process(lp_[s].process(y[s])));
+                    if (bleedAmt_ > 0.0f) y[s] += bleed(s, clock);
                 }
             else
                 for (int s = 0; s < 2; ++s)
@@ -367,6 +371,7 @@ public:
                     y[s] = lineTick(s, aa_[s].process(x[s], mpc::dsp::SVF::Mode::Lowpass), clock);
                     y[s] = rc_[s][1].process(rc_[s][0].process(y[s], mpc::dsp::SVF::Mode::Lowpass), mpc::dsp::SVF::Mode::Lowpass);
                     fb_[s] = fbAmt_ * mpc::dsp::fastTanh(hp_[s].process(lp_[s].process(y[s])));
+                    if (bleedAmt_ > 0.0f) y[s] += bleed(s, clock);
                 }
             if (swellMs_ > 0.0f) swell();
             else swG_ = 1.0f;
@@ -405,6 +410,7 @@ private:
         for (auto& l : line_) { l.setStages(ns_); l.clear(); }
         for (auto& c : comp_) c.reset();
         for (auto& a : rcOut_) for (auto& f : a) f.reset();
+        for (auto& a : rcBl_) for (auto& f : a) f.reset();
         for (auto& p : shift_) p.reset();
         fb_[0] = fb_[1] = 0.0f;
     }
@@ -428,8 +434,13 @@ private:
             det_ += std::fabs(pre[0]);
         }
         if (compAmt_ > 0.0f) y = comp_[s].expand(y, compAmt_);
-        if (bleedAmt_ > 0.0f) y += line_[s].clockBleed(clock, bleedAmt_, actGate_);
         return y;
+    }
+    // the clock bleed of a chain, through its own copy of the reconstruction filters: added to the output only, never fed
+    // back (it would hold its own gate open and never stop)
+    float bleed(int s, double clock)
+    {
+        return rcBl_[s][1].process(rcBl_[s][0].process(line_[s].clockBleed(clock, bleedAmt_, actGate_), mpc::dsp::SVF::Mode::Lowpass), mpc::dsp::SVF::Mode::Lowpass);
     }
     // the lookahead taps: kLookMs before the end (before each pattern tap), in stages at the current clock
     void lookahead()
@@ -480,7 +491,6 @@ private:
             float e = line_[s].tickTaps(inS, clock, t[s]);
             if (compAmt_ > 0.0f) e = comp_[s].expand(e, compAmt_);
             e = rc_[s][1].process(rc_[s][0].process(e, mpc::dsp::SVF::Mode::Lowpass), mpc::dsp::SVF::Mode::Lowpass);
-            if (bleedAmt_ > 0.0f) e += line_[s].clockBleed(clock, bleedAmt_, actGate_);
             fb_[s] = fbAmt_ * mpc::dsp::fastTanh(hp_[s].process(lp_[s].process(e)));
         }
         float w[2] = { 0.0f, 0.0f };
@@ -497,7 +507,10 @@ private:
             for (int k = 0; k < p.n; ++k) det_ += p.level[k] * (std::fabs(t[0][p.n + k]) + std::fabs(t[1][p.n + k]));
         }
         for (int c = 0; c < 2; ++c)
+        {
             y[c] = rcOut_[c][1].process(rcOut_[c][0].process(w[c], mpc::dsp::SVF::Mode::Lowpass), mpc::dsp::SVF::Mode::Lowpass);
+            if (bleedAmt_ > 0.0f) y[c] += fbAmt_ * line_[c].clockBleed(clock, bleedAmt_, actGate_);   // (as loud as when it came round the loop)
+        }
     }
 
     double sr_ = 48000.0, msNow_ = -1.0, msTarget_ = 375.0, timeIn_ = 375.0, slapMs_ = 90.0;
@@ -506,7 +519,7 @@ private:
     mpc::dsp::OnePoleLP lp_[2];
     mpc::dsp::OnePoleHP hp_[2];
     float peak_ = 0.0f;
-    mpc::dsp::SVF aa_[2], rc_[2][2], rcOut_[2][2];
+    mpc::dsp::SVF aa_[2], rc_[2][2], rcOut_[2][2], rcBl_[2][2];
     BbdShifter shift_[2];
     unsigned trackCnt_ = 0;
     float fb_[2] = {}, fbAmt_ = 0.4f, mod_ = 0.2f, wph_ = 0.0f;

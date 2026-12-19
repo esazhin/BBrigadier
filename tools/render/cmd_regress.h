@@ -868,6 +868,31 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             std::snprintf(b, sizeof b, "%d page params, %s", pages, a0 == a1 ? "bit-identical" : "SOUND CHANGED");
             check(a0 == a1 && hidden && pages == 2 * (E::kLaneParams - E::kPgExc) + (E::kNumParams - E::kPgFx) && rms(a0, 0, a0.size()) > 1e-4, "MPC skin pages: UI only (no sound, no automation)", b);
         }
+        {   // BBD BLEED ends with the note: it once held its own gate open (Eugene's Night Bees whined for ever; which keys
+            // depends on the sample rate). Resonator / chorus / delay modes at bleed 100 %, 20 s after a short note: silence
+            int stuck = 0, runs = 0; std::string first;
+            for (double fs : { 44100.0, 48000.0 })
+                for (int where = 0; where < 5; ++where)                    // 0 resonator, 1 chorus, 2.. delay echo / tap / slap
+                    for (int stg = 0; stg < 7; stg += 2)
+                        for (int note : { 31, 48, 67, 88 })
+                        {
+                            if (where > 0 && note != 48) continue;
+                            Host h(fs);
+                            h.e.set(E::kBbdChip, 2.0f); h.e.set(E::kFeedback, 50.0f); h.e.set(E::kMix, 100.0f);
+                            h.e.set(E::kGrMix, 30.0f);                     // (grains keep a card on the plain peak rule, as Night Bees)
+                            if (where == 0) { h.e.set(E::kStages, (float)stg); h.e.set(E::kBbdBleed, 100.0f); }
+                            if (where == 1) { h.e.set(E::kSendCh, 100.0f); h.e.set(E::kChChip, 2.0f); h.e.set(E::kChStages, (float)std::min(stg, 4)); h.e.set(E::kChFb, 90.0f); h.e.set(E::kChBleed, 100.0f); }
+                            if (where >= 2) { h.e.set(E::kSendDl, 100.0f); h.e.set(E::kDlMode, where == 4 ? 3.0f : (float)(where - 2)); h.e.set(E::kDlChip, 2.0f); h.e.set(E::kDlStages, (float)std::min(stg, 4)); h.e.set(E::kDlSync, 0.0f); h.e.set(E::kDlTime, 80.0f); h.e.set(E::kDlFb, 60.0f); h.e.set(E::kDlBleed, 100.0f); }
+                            std::vector<float> L, R;
+                            h.run(L, R, (int)(0.3 * fs), { mpc::MidiEvent::noteOn(0, note, 100, 0) });
+                            h.run(L, R, (int)(20.0 * fs), { mpc::MidiEvent::noteOff(0, note, 0) });
+                            const double tail = rms(L, L.size() - (size_t)fs, L.size());
+                            ++runs;
+                            if (tail > 1e-5) { if (!stuck++) { char t[96]; std::snprintf(t, sizeof t, ", first: where %d stages %d note %d at %.0f: %.1f dB", where, stg, note, fs, 20 * std::log10(tail)); first = t; } }
+                        }
+            std::snprintf(b, sizeof b, "%d of %d never end%s", stuck, runs, first.c_str());
+            check(stuck == 0, "BBD bleed ends with the note", b);
+        }
         {   // DICE audible-path rules (engine/dice.h): over 1000 rolls every lane passes the chain check, exciters are
             // 50..100 %, XY untouched, a cauldron in use is on (and dense enough when a lane is mostly cauldron)
             Host h;
