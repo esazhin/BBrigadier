@@ -32,6 +32,7 @@ static int writePresetFile(ExciteBBD& e, const char* path, const std::string& na
     for (int i = 0; i < e.numParams(); ++i)
     {
         const auto& p = e.param(i); const float v = e.get(i);
+        if (ExciteBBD::isPageParam(i) || i == ExciteBBD::kQuality || i == ExciteBBD::kSkin) continue;   // the screen's / the install's, not the sound's
         if (std::fabs(v - p.def) > 1e-6f * (p.max - p.min)) { presetfile::write(f, p.id, v); ++n; }
     }
     for (int j = 0; j < ExciteBBD::kNumSmpFileParams; ++j)       // the SAMPLE FILE by name too, when one is in use
@@ -138,7 +139,8 @@ static int cmdPlay(const std::string& cmd, int argc, char** argv)
         for (int k = 4; k < argc; ++k) { on.push_back(mpc::MidiEvent::noteOn(0, std::atoi(argv[k]), vel, 0)); off.push_back(mpc::MidiEvent::noteOff(0, std::atoi(argv[k]), 0)); }
         std::vector<float> L, R;
         const double hold = std::getenv("HOLD") ? std::atof(std::getenv("HOLD")) : 4.0;   // HOLD=seconds (default 4)
-        h.run(L, R, (int)(hold * h.sr), on); h.run(L, R, (int)(2 * h.sr), off);
+        const double rel = std::getenv("REL") ? std::atof(std::getenv("REL")) : 2.0;       // REL=seconds after note off (default 2)
+        h.run(L, R, (int)(hold * h.sr), on); h.run(L, R, (int)(rel * h.sr), off);
         float peak = 0; for (float v : L) peak = std::max(peak, std::fabs(v));
         writeWav(argv[3], L, R, (int)h.sr);
         std::printf("%s: peak %.1f dBFS\n", argv[3], 20 * std::log10(peak + 1e-9));

@@ -130,6 +130,7 @@ presets. Browse the complete bank from the plugin preset selector.
   stage that would silence the patch; exciter levels start at 50 %, XY is left alone, and the Cauldron is switched on
   whenever its mix is used.
 - **Preset list** stays inside the plugin window and scrolls (wheel or scrollbar).
+- **Four new factory presets**, all DICE rolls: Dark Side Breath, Near Race Track, Night Bees, Answering the Prayer.
 
 One UI-only parameter (Dice) was appended; existing projects and automation are unaffected.
 
