@@ -41,6 +41,7 @@ private:
         if (!w) { XCloseDisplay(d); ok_ = 0; return; }
         XMapWindow(d, w); XFlush(d);
         cairo_surface_t* surf = cairo_xlib_surface_create(d, w, DefaultVisual(d, scr), cw, ch);
+        cairo_surface_t* img = nullptr;    // the frame, drawn in memory (see the draw below)
         ok_ = 1;
         bool mapped = true, down = false, dirty = true;
         uint64_t shown = 0;
@@ -89,15 +90,29 @@ private:
             if (mapped && dirty && now - last > minGap)
             {
                 last = now; shown = hsh; dirty = false;
+                // Draw into an image surface (text rasterised here), then blit it: text drawn straight onto the
+                // xlib surface puts glyphs on the X server, and cairo's glyph cache is shared by every instance in
+                // the process (one font face) while each editor has its own Display. Closing one editor freed
+                // glyphs through the wrong connection: RenderBadGlyph in RenderFreeGlyphs, and Xlib's default
+                // handler kills the host (Bitwig 2026-12-18; tools: scratchpad guistress, 3 editors open / close).
+                if (!img || cairo_image_surface_get_width(img) != cw || cairo_image_surface_get_height(img) != ch)
+                {
+                    if (img) cairo_surface_destroy(img);
+                    img = cairo_image_surface_create(CAIRO_FORMAT_RGB24, cw, ch);
+                }
+                cairo_t* ci = cairo_create(img);
+                cairo_set_source_rgb(ci, 0, 0, 0); cairo_paint(ci);
+                cairo_scale(ci, cw / (double)Ui::W, ch / (double)Ui::H);
+                ui_.draw(ci, cw, ch);
+                cairo_destroy(ci); cairo_surface_flush(img);
                 cairo_t* cr = cairo_create(surf);
-                cairo_push_group(cr);
-                cairo_scale(cr, cw / (double)Ui::W, ch / (double)Ui::H);
-                ui_.draw(cr, cw, ch);
-                cairo_pop_group_to_source(cr); cairo_paint(cr);
+                cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+                cairo_set_source_surface(cr, img, 0, 0); cairo_paint(cr);
                 cairo_destroy(cr); cairo_surface_flush(surf); XFlush(d);
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(8));
         }
+        if (img) cairo_surface_destroy(img);
         cairo_surface_destroy(surf);
         XDestroyWindow(d, w); XCloseDisplay(d);
     }

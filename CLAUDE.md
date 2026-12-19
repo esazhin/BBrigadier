@@ -515,3 +515,8 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   thread): load = worst block of 100 ms falling 7 points per tick; the notice is Shown until GOT IT (Dismissed), then
   <plugin folder>/notice-seen.txt keeps it Hidden. Changes go out with notifyHostParameterChanged (as Sixteen01's
   playhead). mpc_remote `update` replaces the plugin folder: the flag goes with it (the notice shows again).
+- X11 EDITOR CRASH (2026-12-18, Bitwig 6.2: closing one editor killed every instance in the shared plugin host):
+  each editor has its own Display, but cairo's scaled-font glyph cache is process-wide; glyphs drawn on an xlib
+  surface live on the X server per connection and one editor's close freed them through the wrong one
+  (RenderBadGlyph / RenderFreeGlyphs -> Xlib's default handler exits). window_x11.h now draws each frame into an
+  image surface and blits it: never draw text straight onto an xlib surface.
