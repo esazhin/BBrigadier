@@ -313,6 +313,25 @@ inline void ExciteBBD::addLaneParams(int l)
             P_(floatParam (id[5], n[5], -24.0f, 24.0f, 0.0f, "st", 1));
         }
     }
+    // (v1.2) HARMONICS: an FM reader on the resonator's ring, after the loop (0 = off; voice/harmonics.h)
+    P_(floatParam ("harm",    "Harmonics",   0.0f, 100.0f, 0.0f, "%", 0));
+    P_(choiceParam("harmrt",  "Harm Ratio",  std::vector<std::string>(excite::kHarmRatioNames, excite::kHarmRatioNames + excite::kNumHarmRatios), 1));
+    // (v1.2) SPILL: the bucket chain folded on itself, its halves leaking into each other (0 = off; voice/spill.h)
+    P_(floatParam ("spill",   "Spill",       0.0f, 100.0f, 0.0f, "%", 0));
+    P_(floatParam ("spilllv", "Spill Level", 0.0f, 18.0f, 6.0f, "dB", 1));     // how much louder the overtones it makes are
+    // (v1.2) EXCITER 1 FM: a two-operator source with its own DEPTH and RATIO; PUNCH = the hit heard directly (33 % = as it
+    // goes into the loop), not one loop trip later
+    P_(floatParam ("fmmix",   "FM Mix",      0.0f, 100.0f, 0.0f, "%", 0));
+    P_(floatParam ("fmpunch", "FM Punch",    0.0f, 100.0f, 33.0f, "%", 0));
+    P_(floatParam ("fmdepth", "FM Depth",    0.0f, 100.0f, 60.0f, "%", 0));
+    P_(choiceParam("fmratio", "FM Ratio",    std::vector<std::string>(excite::kHarmRatioNames, excite::kHarmRatioNames + excite::kNumHarmRatios), 1));
+    // ENVELOPE 1 > FM. The default is flat (release at its top = "Hold": the FM stays while the note rings out)
+    P_(floatParam("fmdly",   "FM Delay", 0.0f, 2000.0f, 0.0f, "ms", 0, 0.45f));
+    P_(floatParam("fmatt",   "FM Attack", 0.03f, 5000.0f, 0.03f, "ms", 2, 0.28f));
+    P_(floatParam("fmdec",   "FM Decay", 1.0f, 8000.0f, 300.0f, "ms", 0, 0.333f));
+    P_(floatParam("fmsus",   "FM Sustain", 0.0f, 100.0f, 100.0f, "%", 0));
+    P_(floatParam("fmrel",   "FM Release", 1.0f, 8000.0f, 8000.0f, "ms", 0, 0.333f));
+    P_(floatParam("fmamt",   "FM Amount", 0.0f, 100.0f, 100.0f, "%", 0));
     // (v1.2) MPC skin pages: the page a MORE tab shows on the MPC screen (UI state only; tools/mpc_grid_mockup.py)
     P_(pageParam("pgexc", "Exc More Page", { "Osc", "Filter 1", "Filter 2", "Grain", "Hammer", "Sample" }));
     P_(pageParam("pgout", "Out More Page", { "Filter", "Voice" }));

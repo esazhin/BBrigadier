@@ -13,6 +13,9 @@
 #include "voice/stiffness.h"
 #include "voice/hammer.h"
 #include "voice/sample_player.h"
+#include "voice/spill.h"
+#include "voice/harmonics.h"
+#include "voice/fm_strike.h"
 #include <complex>
 #include <memory>
 #include <mutex>
@@ -45,7 +48,7 @@ public:
         auto per = [&](double ms, double steps) { return (float)(1.0 - std::exp(-steps / (0.001 * ms * sr))); };
         kGain_ = per(10.0, 1.0); kGainSlow_ = per(40.0, 1.0); kPeak_ = (float)std::exp(-1.0 / (0.070 * sr)); kDrift_ = per(80.0, 16.0); kUni_ = per(7.0, 16.0);
         for (int k = 0; k < 2; ++k) { osc_[k].setSampleRate(sr); env_[k].setSampleRate(sr); }
-        ampEnv_.setSampleRate(sr);
+        ampEnv_.setSampleRate(sr); fmEnv_.setSampleRate(sr);
         inLp_.setSampleRate(sr); heatBp_.setSampleRate(sr);
         gran_[0].prepare(sr, 0x2545F491u + (uint32_t)card * 977u);    // EXCITER GRAIN (exciter 1: the old seed)
         gran_[1].prepare(sr, 0x9E3779B9u + (uint32_t)card * 1013u);
@@ -57,6 +60,7 @@ public:
         dc_.prepare(sr, 10.0f);
         stiffTab_ = &StiffTable::get(sr);
         ham_.prepare(sr);
+        harm_.prepare(sr);
         hpR_ = (float)(1.0 - 2.0 * M_PI * 0.5 / sr);   // in-loop DC block: 0.5 Hz (3 Hz left low fundamentals ~10 ct sharp of their overtones)
         // tolerances: a fixed draw per card (as -1..1, scaled by ANALOG when used)
         mpc::dsp::Xorshift32 r(0xC0FFEEu + 7919u * (uint32_t)card);
@@ -68,10 +72,10 @@ public:
     }
     void reset()
     {
-        bbd_.clear(); comp_.reset(); inLp_.reset(); heatBp_.reset(); eqFb_.reset(); dc_.reset(); for (int i = 0; i < kApN; ++i) apX_[i] = apY_[i] = 0.0f; shelf_.reset(); shF0_ = -1.0; shTab_ = -1; ham_.clear(); hamY_ = 0.0f; startPend_ = false;
+        bbd_.clear(); comp_.reset(); inLp_.reset(); heatBp_.reset(); eqFb_.reset(); dc_.reset(); for (int i = 0; i < kApN; ++i) apX_[i] = apY_[i] = 0.0f; shelf_.reset(); shF0_ = -1.0; shTab_ = -1; ham_.clear(); hamY_ = 0.0f; harm_.reset(); spLvl_.reset(); spNow_ = 0.0; bbd_.setSpill(0.0); startPend_ = false;
         for (auto& f : flt_) f.reset();
         for (int k = 0; k < 2; ++k) { env_[k].reset(); osc_[k].reset(); nHold_[k] = 0; nPh_[k] = 0; }
-        ampEnv_.reset();
+        ampEnv_.reset(); fmEnv_.reset(); fmLvl_ = 0.0f; fmOpen_ = 1.0f; fmOsc_.reset(); fmDirect_ = 0.0f;
         fbLp_ = fbOut_ = hpX_ = hpY_ = fbNow_ = fbStep_ = 0.0f;
         clockNow_ = clockStep_ = 0.0; pitchNow_ = -1.0f; gate_ = false; active_ = false; peak_ = sigPk_ = 0.0f; fadeLeft_ = 0; riseLeft_ = 0; pendChirp_ = false; panSlow_ = false;
         lfoPh_ = 0.5f + 0.5f * tol_[kTLfoPh]; lfoHold_ = 0.0f; lfo2Ph_ = 0.5f - 0.5f * tol_[kTLfoPh]; lfo2Hold_ = 0.0f; cur_ = nullptr; drift_ = driftTarget_ = 0.0f; driftCount_ = 0;
@@ -174,6 +178,7 @@ public:
         if (!active_)
         {
             for (auto& f : flt_) f.unlatch();
+            harm_.restart(); spLvl_.reset(); spNow_ = -1.0;            // (SPILL: at once, not gliding from the last note's)
             // a fresh card: free-running oscillators (random start phases), the chain at the selected length
             osc_[0].reset(rng_.nextFloat()); osc_[1].reset(rng_.nextFloat());
             stagesNow_ = stagesSel_; bbd_.resizeKeep(stagesNow_); clockNow_ = 0.0;
@@ -186,12 +191,12 @@ public:
         gran_[0].noteOn(); gran_[1].noteOn();                         // GRAIN: a new capture
         setEnvTimes(s);                                               // set envelope delays/times before gateOn so Delay stage starts on the first note
         env_[0].gateOn(retrigger); env_[1].gateOn(retrigger); for (auto& f : flt_) f.gateOn(retrigger);
-        ampEnv_.gateOn(retrigger);
+        ampEnv_.gateOn(retrigger); fmEnv_.gateOn(retrigger);
         panDirty_ = true;
     }
     // mono legato: a new pitch without retriggering
     void slideTo(int note) { note_ = note; target_ = (float)note; panDirty_ = true; }
-    void noteOff() { if (fadeLeft_ > 0) { pendOff_ = true; return; } gate_ = false; env_[0].gateOff(); env_[1].gateOff(); for (auto& f : flt_) f.gateOff(); ampEnv_.gateOff(); }
+    void noteOff() { if (fadeLeft_ > 0) { pendOff_ = true; return; } gate_ = false; env_[0].gateOff(); env_[1].gateOff(); for (auto& f : flt_) f.gateOff(); ampEnv_.gateOff(); if (!fmHold_) fmEnv_.gateOff(); }
 
     // per block: the panel's envelope times with this card's tolerance, the chain length
     void beginBlock(const LaneSet& s)
@@ -213,6 +218,7 @@ public:
             const float tm = 1.0f + 0.12f * a * tol_[kTEnv0 + k];
             env_[k].set(e.dly * tm, e.att * tm, e.dec * tm, e.sus, e.rel * tm);
             flt_[k].setEnv(s.flt[k], tm);
+            if (k == 0) { fmEnv_.set(s.fm.dly * tm, s.fm.att * tm, s.fm.dec * tm, s.fm.sus, s.fm.rel * tm); fmHold_ = s.fm.hold(); }
         }
         flt_[2].setEnv(s.flt[2], 1.0f + 0.12f * a * tol_[kTEnv2]);
         { const float tm = 1.0f + 0.12f * a * tol_[kTEnv2]; ampEnv_.set(s.amp.dly * tm, s.amp.att * tm, s.amp.dec * tm, s.amp.sus, s.amp.rel * tm); }
@@ -392,6 +398,8 @@ private:
         {   // (noteOn sets ctrl_ = 0: this is the note's first sample, nothing has ticked the hammer / players since)
             startPend_ = false;
             if (s.ham.mix > 0.0f) ham_.start(s.ham, startVel_);
+            fmOpen_ = 0.0f;                                               // FM: the strike first, the ring's operator as it closes
+            if (envLevel_[0] < 1e-3f) fmOsc_.reset();
             for (int k = 0; k < 2; ++k) { if (s.smp[k].mix > 0.0f) smp_[k].start(s.smp[k]); else smp_[k].stop(); }
         }
         // the voice filters: exciter 1, exciter 2 (before the resonator), output (after it); each card's cutoff off
@@ -550,9 +558,24 @@ private:
         // (hysteresis: no flapping) it grows back towards the selected length (a bend / glide / LFO that went up and came
         // down again). (It used to wait for half of maxClk: a note whose own clock sits in the top half - which note-on
         // picks - never got its length back after a bend; MPC, kMaxClock 48: 512 stages before, 256 after)
-        while (2.0 * stagesNow_ / (chain * sr_) > maxClk && stagesNow_ > 64) { stagesNow_ >>= 1; bbd_.resizeKeep(stagesNow_); jump = true; }
-        while (stagesNow_ < stagesSel_ && 4.0 * stagesNow_ / (chain * sr_) < 0.8 * maxClk) { stagesNow_ <<= 1; bbd_.resizeKeep(stagesNow_); jump = true; }
-        const double clockTarget = std::min(2.0 * stagesNow_ / (chain * sr_), maxClk);
+        // SPILL: the folded chain lags a note less than its length says, so its clock runs faster (spEff x). effOf()
+        // returns that factor for the present length: the leaks sit on whole buckets, so it is solved again per length
+        const double spT = SpillTune::kTop * (double)s.spill;
+        if (spNow_ < 0.0) spNow_ = spT; else { spNow_ += 0.14 * (spT - spNow_); if (std::fabs(spT - spNow_) < 1e-5) spNow_ = spT; }   // (~2 ms steps, 7 ms)
+        double spGd = 1.0;                                                // the chain's group delay at f0 / its phase delay
+        auto effOf = [&]() {
+            bbd_.setSpill(spNow_);
+            if (!bbd_.spillOn()) return 1.0;
+            // (the loop's DC blocker leads a little; in the shorter trip that bent C2 up by 8 ct at 100 %)
+            const double target = 2.0 * M_PI * f0 * chain + std::min(1.0, 5.0 * spNow_ / SpillTune::kTop) * std::arg(hHp);
+            double gd = 1.0; const double wc = SpillTune::solve(bbd_, target, gd);
+            spGd = gd * wc / target;
+            return target / (wc * stagesNow_);
+        };
+        double spEff = effOf();
+        while (2.0 * spEff * stagesNow_ / (chain * sr_) > maxClk && stagesNow_ > 64) { stagesNow_ >>= 1; bbd_.resizeKeep(stagesNow_); spEff = effOf(); jump = true; }
+        while (stagesNow_ < stagesSel_ && 4.0 * spEff * stagesNow_ / (chain * sr_) < 0.8 * maxClk) { stagesNow_ <<= 1; bbd_.resizeKeep(stagesNow_); spEff = effOf(); jump = true; }
+        const double clockTarget = std::min(2.0 * spEff * stagesNow_ / (chain * sr_), maxClk);
         if (jump) clockNow_ = clockTarget;
         clockStep_ = (clockTarget - clockNow_) / 16.0;
 
@@ -561,13 +584,28 @@ private:
         // unreachable f0 over-boosts that lower mode past unity (infinite self-oscillation that defeats REL DAMP).
         // Past that ceiling, drop the EQ boost to 0 dB (loop magnitude <= 1 everywhere) and match REL DAMP to the
         // actual loop period; unclamped notes are completely untouched.
-        const bool clamped = (period - rest < 4.0 / sr_) || (2.0 * stagesNow_ / (chain * sr_) > maxClk);
+        const bool clamped = (period - rest < 4.0 / sr_) || (2.0 * spEff * stagesNow_ / (chain * sr_) > maxClk);
         double eqPeriod = period;
         if (clamped)
         {
-            const double actualChain = 2.0 * stagesNow_ / (clockTarget * sr_);
+            const double actualChain = 2.0 * spEff * stagesNow_ / (clockTarget * sr_);
             eqPeriod = actualChain + rest;
         }
+
+        // HARMONICS: the period the loop really rings at (inverted: two trips per period)
+        // (ENVELOPE 1 > FM moves its depth. While EXCITER 1's own FM strike sounds the ring's operator waits: FM of an FM tone
+        // is a dense cluster - "an overdriven attack", Eugene; it opens as the strike's envelope closes, over ~40 ms at least: faster dents the note at ratio 1)
+        fmOpen_ += (1.0f - std::exp(-dtc / 0.042f)) * (std::max(0.0f, 1.0f - envLevel_[0]) - fmOpen_);
+        const float fmGate = 1.0f - (s.ex[0].on ? s.fm.mix : 0.0f) * (1.0f - fmOpen_);
+        harm_.control(s.harm, s.harmRatio, (s.pol == 1 ? 2.0 : 1.0) * eqPeriod, fmLvl_ * fmGate, s.fm.amt);
+        if (s.fm.mix > 0.0f)
+            fmOsc_.control(s.fm.amt > 0.0f ? (float)Harmonics::topIndex(f0, s.fm.ratio) * s.fm.depth * s.fm.depth * fmLvl_ * (0.35f + 0.65f * velNorm_) : 0.0f, s.fm.ratio, s.fm.amt, f0, sr_);
+
+        // SPILL LEVEL: what lies above the note, lifted (fading in over the knob's first 20 %, so 0 % is exactly no SPILL)
+        spOn_ = bbd_.spillOn();
+        if (spOn_) spLvl_.control(std::min(1.0f, 5.0f * (float)(spNow_ / SpillTune::kTop)) * (std::pow(10.0f, 0.05f * s.spillLvl) - 1.0f), (s.pol == 1 ? 0.5 : 1.0) / eqPeriod, sr_);
+        // the time one trip takes at f0 against the period: the folded chain's energy comes round sooner
+        const double trip = spOn_ && !clamped ? (chain * spGd + rest) / period : 1.0;
 
         // Require at least two loop periods of continuous quiet, even on low notes.
         quietWindow_ = (int)std::ceil(sr_ * std::max(0.040, 2.0 * eqPeriod));
@@ -591,6 +629,16 @@ private:
             eqGiveBack = loss < 1.0 ? std::clamp(1.0 - std::log(gt / fb) / std::log(loss), t, 1.0) : t;
             gNow = (float)(gt / std::pow(loss, 1.0 - eqGiveBack));
         }
+        // SPILL: more trips per second = a shorter ring at the same gain. The gain per trip is set for the same decay per
+        // second (never above 0.999, the limit after note off: a loop that decayed still decays)
+        if (spOn_ && !clamped && gNow > 0.0f && gNow < 1.0f)
+        {
+            const double net = std::min(1.0, (double)gNow * std::pow(loss, 1.0 - eqGiveBack));
+            gNow = (float)std::clamp((double)gNow * std::pow(net, trip - 1.0), 0.0, std::max(0.999, (double)gNow));
+            // (after note off a little more room on high notes: the loop's real gain is ~0.1 % over the computed one, and
+            // C7 at FEEDBACK 99 %, REL DAMP 0 never died - without SPILL one such corner is left as it always was)
+            if (!gate_) gNow = std::min(gNow, (float)(1.0 - std::max(0.001, 0.003 * std::min(1.0, f0 / 1000.0))));
+        }
         // Progressive resonance width across stage counts: tighter/more focused in lower modes (64..256),
         // smoothly widening towards open broadband resonance at 2048..4096 (no harsh Q=2 / +9 dB filter spikes).
         static constexpr float kStageEqQ[bbd::kNumStageBins] = { 1.45f, 1.30f, 1.15f, 1.00f, 0.88f, 0.72f, 0.58f };
@@ -610,7 +658,7 @@ private:
             // A CLAMPED note's real mode sits below f0, where the loop filters lose less than the loss at f0 says: there
             // the flat gain takes the whole T60 (netLoss 1), so the loop decays at least that fast (the 2026-12-10 fix)
             const double netLoss = clamped ? 1.0 : std::min(1.0, eqDb < 0.05f ? loss : loss * std::pow(10.0, eqDb / 20.0));
-            gNow = std::min(gNow, (float)(std::pow(10.0, -3.0 * eqPeriod / t60) / netLoss));
+            gNow = std::min(gNow, (float)(std::pow(10.0, -3.0 * eqPeriod * trip / t60) / netLoss));
             muteK_ = (float)std::pow(10.0, -3.0 / (t60 * sr_));
         }
         fbStep_ = (gNow - fbNow_) / 16.0f;
@@ -621,6 +669,7 @@ private:
     {
         // exciters
         float exc = 0.0f;
+        fmLvl_ = fmEnv_.process(); fmDirect_ = 0.0f;
         for (int k = 0; k < 2; ++k)
         {
             const ExcSet& e = s.ex[k];
@@ -638,6 +687,7 @@ private:
             float src = (1.0f - e.noise) * vco + e.noise * nHold_[k] * 1.2f;
             // SAMPLE: crossfades the oscillator / noise out (100 % = the file alone), before EXT IN, the envelope and filter
             if (s.smp[k].mix > 0.0f) src += s.smp[k].mix * (smp_[k].tick() - src);
+            if (k == 0 && s.fm.mix > 0.0f) src += s.fm.mix * (fmOsc_.tick() - src);   // FM: crossfades them out the same way
             // EXT IN: up to 50 % the audio input is added (full level at 50 %); from there the oscillator / noise fade
             // out instead, so 100 % = the input alone
             if (k == 0 && s.ext > 0.0f) src = src * std::min(1.0f, 2.0f - 2.0f * s.ext) + extIn * std::min(1.0f, 2.0f * s.ext);
@@ -650,6 +700,7 @@ private:
             float contrib = w * src * e.level;
             if (k == 0 && s.ham.mix > 0.0f) contrib *= 1.0f - s.ham.mix;   // (HAMMER replaces exciter 1's oscillator by its mix)
             mPk_[k] = std::max(mPk_[k], std::fabs(contrib));
+            if (k == 0 && s.fm.mix > 0.0f) fmDirect_ = s.fm.mix * s.fm.punch * contrib;   // (heard at once, as the HAMMER: else the note starts a loop trip late)
             exc += contrib;
         }
         // HAMMER: its wave into the loop (it hears the loop's last returning sample), scaled like exciter 1
@@ -714,7 +765,9 @@ private:
         }
         fbOut_ = mpc::dsp::sanitize((s.pol == 1 ? -fbNow_ : fbNow_) * sat);
         // (HAMMER: the wave it launches reaches the bridge at once - heard with the loop's output, not one loop trip later)
-        const float out = dc_.process((1.0f - s.mix) * exc + s.mix * (y + bleed + hamDirect_)) + thud;
+        const float harm = harm_.on() ? harm_.tick(y) : 0.0f;             // (after the loop: nothing of it goes back in)
+        const float over = spOn_ ? spLvl_.tick(y) : 0.0f;                 // SPILL LEVEL
+        const float out = dc_.process((1.0f - s.mix) * exc + s.mix * (y + bleed + hamDirect_ + fmDirect_ + harm + over)) + thud;
         peak_ = std::max(std::fabs(out), peak_ * kPeak_);
         sigPk_ = std::max(std::fabs(out - s.mix * bleed), sigPk_ * kPeak_);
         // OUTPUT FILTER: the finished voice (dry exciter + resonator), with its own envelope
@@ -747,6 +800,7 @@ private:
     int card_ = 0, slot_ = 0;
     float tol_[kNumTol] = {};
     MorphOsc osc_[2];
+    DADSR fmEnv_; FmStrike fmOsc_; float fmLvl_ = 0.0f, fmOpen_ = 1.0f, fmDirect_ = 0.0f; bool fmHold_ = true;   // FM (ENVELOPE 1 > FM, EXCITER 1 > FM)
     DADSR env_[2], ampEnv_;                                   // (ampEnv_: the OUTPUT AMP envelope)
     float ampVel_ = 1.0f;
     float wyNow_[2] = { 1.0f, 1.0f };
@@ -761,6 +815,8 @@ private:
     static constexpr int kApN = StiffTable::kN;
     const StiffTable* stiffTab_ = nullptr;
     SamplePlayer smp_[2];
+    Harmonics harm_;
+    SpillLevel spLvl_; double spNow_ = 0.0; bool spOn_ = false;
     Hammer ham_; float hamY_ = 0.0f, hamDirect_ = 0.0f; double hamPos_ = 0.0;
     bool shOn_ = false; double shF0_ = -1.0, shDb_ = 0.0; float shB_ = -1.0f, shG_ = -1.0f; int shTab_ = -1;
     bool startPend_ = false; int startVel_ = 0;   // HAMMER / SAMPLE start due at the next control step (noteOn)

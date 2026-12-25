@@ -778,6 +778,192 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             std::snprintf(b, sizeof b, "on %.3f, valve shut %.2g, XY Y 100 %.2g, level 0 %.2g", on, valve, xy, lvl);
             check(on > 1e-3f && valve < 1e-6f && xy < 1e-6f && lvl < 1e-6f, "hammer: follows exciter 1's valve, XY Y and level", b);
         }
+        // HARMONICS (v1.2): the FM reader after the loop. A pure ring (sine exciter), one card, no drift
+        {
+            auto setup = [](Host& h, float knob, int ratio) {
+                for (int i = 0; i < h.e.numParams(); ++i) h.e.set(i, h.e.param(i).def);
+                h.e.set(E::kExcShape, 0.0f); h.e.set(E::kEnvSustain, 100.0f); h.e.set(E::kHiss, 0.0f); h.e.set(E::kAnalog, 0.0f); h.e.set(E::kMix, 100.0f);
+                h.e.set(E::kMaster, -18.0f);                              // (clear of the master's soft clip: it moved the note by 1 dB)
+                h.e.set(E::kHarm, knob); h.e.set(E::kHarmRatio, (float)ratio); h.e.reset();
+            };
+            auto amp = [](const std::vector<float>& x, double hz, size_t s0, size_t n) {
+                double re = 0, im = 0;
+                for (size_t i = 0; i < n; ++i) { const double w = 0.5 - 0.5 * std::cos(2 * M_PI * (double)i / (double)n), p = 2 * M_PI * hz * (double)i / 48000.0; re += w * x[s0 + i] * std::cos(p); im += w * x[s0 + i] * std::sin(p); }
+                return 4.0 * std::hypot(re, im) / (double)n;
+            };
+            auto db = [](double x) { return 20.0 * std::log10(x + 1e-12); };
+            const double f0 = 440.0 * std::exp2((48 - 69) / 12.0);
+            auto held = [&](float knob, int ratio) { Host h; setup(h, knob, ratio); std::vector<float> L, R; h.run(L, R, 48000, { mpc::MidiEvent::noteOn(0, 48, 100, 0) }); return L; };
+            const auto off = held(0.0f, 1);
+            const double a1 = amp(off, f0, 24000, 24000);
+            double worstF0 = 0, quietest = 99;
+            for (int r = 0; r < excite::kNumHarmRatios; ++r)
+                for (float k : { 30.0f, 60.0f, 100.0f })
+                {
+                    const auto x = held(k, r);
+                    worstF0 = std::max(worstF0, std::fabs(db(amp(x, f0, 24000, 24000) / a1)));
+                    if (k == 60.0f)
+                    {   // the ratio's own first new tone: 0.5 -> 0.5 f0, 1 -> 2 f0, 2 -> 3 f0, 3 -> 2 f0, 5 -> 4 f0, 7 -> 6 f0, 1.41 -> 2.41 f0 ...
+                        const double at[] = { 0.5, 2, 3, 2, 4, 6, 2.41, 1.76, 2.5 };
+                        static_assert(std::size(at) == (size_t)excite::kNumHarmRatios);
+                        quietest = std::min(quietest, db(amp(x, at[r] * f0, 24000, 24000) / a1));
+                    }
+                }
+            std::snprintf(b, sizeof b, "the note moves by %.2f dB at most, weakest new tone at 60 %% %.0f dB", worstF0, quietest);
+            check(a1 > 1e-3 && worstF0 < 0.5 && quietest > -40.0, "harmonics: every ratio adds tones, the note holds", b);
+            // the same key again = the same tone (free-running oscillators; the operator follows the ring's phase)
+            {
+                Host h; setup(h, 70.0f, 1); double lo = 99, hi = -99;
+                for (int n = 0; n < 6; ++n)
+                {
+                    std::vector<float> L, R, T, TR;
+                    h.run(L, R, 36000, { mpc::MidiEvent::noteOn(0, 48, 100, 0) });
+                    const double v = db(amp(L, 2 * f0, 18000, 18000) / amp(L, f0, 18000, 18000)); lo = std::min(lo, v); hi = std::max(hi, v);
+                    h.run(T, TR, 48000, { mpc::MidiEvent::noteOff(0, 48, 0) });
+                }
+                std::snprintf(b, sizeof b, "2nd harmonic %.1f .. %.1f dB over 6 presses", lo, hi);
+                check(hi - lo < 1.5, "harmonics: the same tone on every press", b);
+            }
+            // block size, a steal, a routing (velocity), a knob switched on and a ratio changed mid-note
+            {
+                auto run = [&](int B) {
+                    Host h; setup(h, 0.0f, 1); h.e.set(E::kVoices, 2.0f); h.e.set(E::kExcShape, 2.0f); h.e.set(E::kAnalog, 60.0f); h.e.set(E::kMaster, 0.0f);
+                    h.e.set(E::modSrc(0), (float)excite::kSrcVel); h.e.set(E::modDst(0), (float)E::kHarm); h.e.set(E::modDep(0), 80.0f);
+                    std::vector<float> L, R;
+                    h.runB(L, R, 24576, B, { mpc::MidiEvent::noteOn(0, 40, 120, 0), mpc::MidiEvent::noteOn(0, 64, 60, 5000), mpc::MidiEvent::noteOn(0, 52, 127, 11000), mpc::MidiEvent::noteOff(0, 64, 15000) });
+                    h.e.set(E::kHarm, 50.0f); h.runB(L, R, 12288, B);
+                    h.e.set(E::kHarmRatio, 4.0f); h.runB(L, R, 12288, B);
+                    return L;
+                };
+                const auto r0 = run(128); double worst = 0; float pk = 0; bool fin = true;
+                for (int B : { 16, 512, 4096 }) { const auto x = run(B); for (size_t i = 0; i < x.size(); ++i) worst = std::max(worst, (double)std::fabs(x[i] - r0[i])); }
+                for (float v : r0) { fin &= std::isfinite(v); pk = std::max(pk, std::fabs(v)); }
+                std::snprintf(b, sizeof b, "worst difference %.2g, peak %.3f", worst, pk);
+                check(worst == 0.0 && fin && pk > 0.01f && pk < 1.001f, "harmonics: block size, steal, routing, live switches", b);
+            }
+            // ratio 1.41: its operator's phase runs on (a jump every 2 periods would put tones at 0.5 f0)
+            {
+                const auto x = held(60.0f, 6); const double v = db(amp(x, 0.5 * f0, 12000, 36000) / a1);
+                std::snprintf(b, sizeof b, "0.5 f0 at %.0f dB", v);
+                check(v < -50.0, "harmonics: no phase jumps at ratio 1.41", b);
+            }
+            // a saw at C6, everything up: tones off the (half-)harmonic grid = aliasing
+            {
+                double w = 0; std::string each;
+                for (int r : { 0, 1, 2, 3, 4, 5, 8 })
+                {
+                Host h; setup(h, 100.0f, r); h.e.set(E::kExcShape, 2.0f);
+                std::vector<float> L, R; h.run(L, R, 48000, { mpc::MidiEvent::noteOn(0, 84, 100, 0) });
+                const double f = 440.0 * std::exp2((84 - 69) / 12.0), ref = amp(L, f, 24000, 24000); double wr = 0;
+                for (double hz = 100.0; hz < 20000.0; hz += 20.0) { const double g = 2 * hz / f; if (std::fabs(g - std::round(g)) > 0.12) wr = std::max(wr, amp(L, hz, 24000, 24000) / ref); }
+                w = std::max(w, wr); each += std::string(" ") + excite::kHarmRatioNames[r] + ":" + std::to_string((int)std::lround(db(wr)));
+                }
+                std::snprintf(b, sizeof b, "saw C6, 100 %%, worst dB re the note:%s", each.c_str());
+                check(db(w) < -45.0, "harmonics: aliasing", b);
+            }
+        }
+        // SPILL (v1.2): the folded chain. In tune at every length / chip, overtones off the harmonics, decays after note off
+        {
+            auto setup = [](Host& h, float spill, float lvl, int stages, int chip, float fb) {
+                for (int i = 0; i < h.e.numParams(); ++i) h.e.set(i, h.e.param(i).def);
+                h.e.set(E::kHiss, 0.0f); h.e.set(E::kAnalog, 0.0f); h.e.set(E::kMix, 100.0f); h.e.set(E::kMaster, -18.0f); h.e.set(E::kRelDamp, 0.0f);
+                h.e.set(E::kSpill, spill); h.e.set(E::kSpillLvl, lvl); h.e.set(E::kStages, (float)stages); h.e.set(E::kBbdChip, (float)chip); h.e.set(E::kFeedback, fb); h.e.reset();
+            };
+            auto amp = [](const std::vector<float>& x, double hz, size_t s0, size_t n) {
+                double re = 0, im = 0;
+                for (size_t i = 0; i < n; ++i) { const double w = 0.5 - 0.5 * std::cos(2 * M_PI * (double)i / (double)n), p = 2 * M_PI * hz * (double)i / 48000.0; re += w * x[s0 + i] * std::cos(p); im += w * x[s0 + i] * std::sin(p); }
+                return std::hypot(re, im);
+            };
+            double worst = 0; int wn = 0, wst = 0;
+            for (int note : { 36, 48, 60 }) for (int st : { 0, 4 }) for (float sp : { 30.0f, 100.0f })
+            {
+                Host h; setup(h, sp, 0.0f, st, 0, 90.0f); std::vector<float> L, R; h.run(L, R, 52800, { mpc::MidiEvent::noteOn(0, note, 100, 0) });
+                const double f0 = 440.0 * std::exp2((note - 69) / 12.0); double best = 0, at = 0;
+                for (double c = -30; c <= 30; c += 1.0) { const double a = amp(L, f0 * std::exp2(c / 1200), 4800, 48000); if (a > best) { best = a; at = c; } }
+                if (std::fabs(at) > std::fabs(worst)) { worst = at; wn = note; wst = st; }
+            }
+            std::snprintf(b, sizeof b, "worst %+.0f ct (note %d, stages #%d)", worst, wn, wst);
+            check(std::fabs(worst) <= 3.0, "spill: in tune (30 / 100 %, 64 / 1024 stages)", b);
+            {   // C3 at 64 %: overtones at 2.68, 3.80 x the note, not 2 and 3; SPILL LEVEL lifts them, the note stays
+                auto get = [&](float lvl) { Host h; setup(h, 64.0f, lvl, 4, 0, 90.0f); std::vector<float> L, R; h.run(L, R, 28800, { mpc::MidiEvent::noteOn(0, 48, 100, 0) }); return L; };
+                const auto x0 = get(0.0f), x12 = get(12.0f); const double f0 = 440.0 * std::exp2((48 - 69) / 12.0);
+                auto dB = [](double v) { return 20.0 * std::log10(v + 1e-12); };
+                const double n0 = dB(amp(x0, f0, 4800, 24000)), o0 = dB(amp(x0, 2.68 * f0, 4800, 24000)), h2 = dB(amp(x0, 2.0 * f0, 4800, 24000));
+                const double dn = dB(amp(x12, f0, 4800, 24000)) - n0, dO = dB(amp(x12, 2.68 * f0, 4800, 24000)) - o0;
+                std::snprintf(b, sizeof b, "2.68 x at %.0f dB, 2 x at %.0f; level +12: overtone %+.1f, note %+.1f", o0 - n0, h2 - n0, dO, dn);
+                check(o0 - n0 > -30.0 && h2 - o0 < -12.0 && std::fabs(dO - 12.0) < 1.5 && std::fabs(dn) < 0.5, "spill: bar overtones, level lifts only them", b);
+            }
+            {   // released at 105 % feedback, REL DAMP off: every note must fall
+                double slow = -999; int sn = 0;
+                for (int chip : { 0, 2, 3 }) for (int st : { 0, 4 }) for (int note : { 36, 60, 84 }) for (float sp : { 20.0f, 100.0f })
+                {
+                    Host h; setup(h, sp, 18.0f, st, chip, 105.0f); std::vector<float> L, R, T, TR;
+                    h.run(L, R, 24000, { mpc::MidiEvent::noteOn(0, note, 100, 0) }); h.run(T, TR, 120000, { mpc::MidiEvent::noteOff(0, note, 0) });
+                    double e0 = 0, e1 = 0; for (int i = 0; i < 9600; ++i) { e0 += (double)T[(size_t)(12000 + i)] * T[(size_t)(12000 + i)]; e1 += (double)T[(size_t)(110000 + i)] * T[(size_t)(110000 + i)]; }
+                    const double d = 10.0 * std::log10((e1 + 1e-12) / (e0 + 1e-12)); if (e0 > 1e-6 && d > slow) { slow = d; sn = note; }
+                }
+                std::snprintf(b, sizeof b, "slowest: %.1f dB in 2 s (note %d)", slow, sn);
+                check(slow < -2.0, "spill: no note rings on after its key", b);
+            }
+            {   // block size, a routing (LFO), a steal, switched on / off mid-note, automatic stage halving
+                auto run = [&](int B) {
+                    Host h; setup(h, 0.0f, 9.0f, 6, 3, 90.0f); h.e.set(E::kVoices, 2.0f); h.e.set(E::kAnalog, 60.0f); h.e.set(E::kMaster, 0.0f); h.e.set(E::kEnvSustain, 60.0f);
+                    h.e.set(E::modSrc(0), (float)excite::kSrcLfo1); h.e.set(E::modDst(0), (float)E::kSpill); h.e.set(E::modDep(0), 60.0f);
+                    std::vector<float> L, R;
+                    h.runB(L, R, 24576, B, { mpc::MidiEvent::noteOn(0, 40, 120, 0), mpc::MidiEvent::noteOn(0, 88, 90, 5000), mpc::MidiEvent::noteOn(0, 52, 127, 11000), mpc::MidiEvent::noteOff(0, 88, 15000) });
+                    h.e.set(E::kSpill, 90.0f); h.runB(L, R, 12288, B);
+                    h.e.set(E::modDep(0), 0.0f); h.e.set(E::kSpill, 0.0f); h.runB(L, R, 12288, B);
+                    return L;
+                };
+                const auto r0 = run(128); double wd = 0; float pk = 0; bool fin = true;
+                for (int B : { 16, 512, 4096 }) { const auto x = run(B); for (size_t i = 0; i < x.size(); ++i) wd = std::max(wd, (double)std::fabs(x[i] - r0[i])); }
+                for (float v : r0) { fin &= std::isfinite(v); pk = std::max(pk, std::fabs(v)); }
+                std::snprintf(b, sizeof b, "worst difference %.2g, peak %.3f", wd, pk);
+                check(wd == 0.0 && fin && pk > 0.01f && pk < 1.001f, "spill: block size, steal, routing, live switches", b);
+            }
+        }
+        // EXCITER 1 FM + ENVELOPE 1 > FM (v1.2): heard at once, no double strike, the FM stays / fades / is bypassed as set
+        {
+            auto run = [&](std::vector<std::pair<int, float>> set, int frames, int B = 128) {
+                Host h; for (int i = 0; i < h.e.numParams(); ++i) h.e.set(i, h.e.param(i).def);
+                h.e.set(E::kHiss, 0.0f); h.e.set(E::kAnalog, 0.0f); h.e.set(E::kMix, 100.0f); h.e.set(E::kMaster, -12.0f); h.e.set(E::kFeedback, 92.0f);
+                h.e.set(E::kFmMix, 100.0f); h.e.set(E::kHarm, 77.0f); h.e.set(E::kFmDepth, 77.0f);
+                for (auto& [k, v] : set) h.e.set(k, v);
+                h.e.reset(); std::vector<float> L, R;
+                h.runB(L, R, frames, B, { mpc::MidiEvent::noteOn(0, 48, 100, 0), mpc::MidiEvent::noteOn(0, 60, 90, frames / 2) }); return L;
+            };
+            const double P = 48000.0 / (440.0 * std::exp2((48 - 69) / 12.0));
+            auto parts = [&](const std::vector<float>& x, double t, int periods, double& note, double& rest) {   // Hann-weighted
+                const int a = (int)(t * 48000), n = (int)std::lround(periods * P); double re = 0, im = 0, all = 0;
+                for (int i = 0; i < n; ++i) { const double w = periods > 1 ? 0.5 - 0.5 * std::cos(2 * M_PI * i / n) : 1.0, v = w * x[(size_t)(a + i)]; re += v * std::cos(2 * M_PI * i / P); im += v * std::sin(2 * M_PI * i / P); all += v * v; }
+                const double g = periods > 1 ? 1.5 : 1.0; note = 2.0 * (re * re + im * im) / n / n * (periods > 1 ? 4.0 : 1.0); rest = std::max(1e-14, all / n * (periods > 1 ? g * 16.0 / 9.0 : 1.0) - note);
+            };
+            double dip = 0, late = 0; std::string who;
+            for (int r : { 1, 2, 3, 4, 5, 8 }) for (float dec : { 40.0f, 230.0f })   // (0.5 and 1.41 beat with the note itself: not readable per period)
+            {
+                const auto x = run({ { E::kHarmRatio, (float)r }, { E::kFmRatio, (float)r }, { E::kEnvDecay, dec } }, 48000); std::vector<double> n;
+                for (int k = 0; k * P < 0.3 * 48000; ++k) { double a, o; parts(x, k * P / 48000.0, 1, a, o); n.push_back(10 * std::log10(a + 1e-14)); }
+                for (size_t q = 1; q + 1 < n.size(); ++q) { const double d = std::min(*std::max_element(n.begin(), n.begin() + (long)q), *std::max_element(n.begin() + (long)q + 1, n.end())) - n[q]; if (d > dip) { dip = d; who = excite::kHarmRatioNames[r]; } }
+                float pk = 0; for (int i = 0; i < 9600; ++i) pk = std::max(pk, std::fabs(x[(size_t)i]));
+                int on = 0; while (std::fabs(x[(size_t)on]) < 0.1f * pk) ++on;
+                late = std::max(late, on / 48.0);
+            }
+            std::snprintf(b, sizeof b, "starts within %.1f ms, the note dips %.1f dB at most (ratio %s)", late, dip, who.c_str());
+            check(late < 1.0 && dip < 2.0, "fm: heard at once, one strike", b);
+            auto over = [&](std::vector<std::pair<int, float>> set) { set.push_back({ E::kHarmRatio, 8.0f }); set.push_back({ E::kFmRatio, 8.0f }); const auto x = run(set, 144000); double n, o; parts(x, 1.0, 40, n, o); return 10 * std::log10(o / n); };
+            const double flat = over({}), sus0 = over({ { E::kFmSus, 0.0f } }), half = over({ { E::kFmAmt, 50.0f } }), none = over({ { E::kHarm, 0.0f } });
+            std::snprintf(b, sizeof b, "overtones re the note after 1 s: held %.0f dB, SUS 0 %.0f, AMT 50 %.0f, no HARMONICS %.0f", flat, sus0, half, none);
+            check(flat > -6.0 && sus0 < flat - 8.0 && half < flat - 3.0 && half > none + 3.0, "fm: ENVELOPE 1 > FM shapes the ring", b);
+            const auto z0 = run({ { E::kFmAmt, 0.0f } }, 48000), z1 = run({ { E::kHarm, 0.0f }, { E::kFmDepth, 0.0f } }, 48000); double wz = 0;
+            for (size_t i = 0; i < z0.size(); ++i) wz = std::max(wz, (double)std::fabs(z0[i] - z1[i]));
+            const std::vector<std::pair<int, float>> m = { { E::kFmMix, 60.0f }, { E::kFmAtt, 200.0f }, { E::kFmSus, 40.0f }, { E::kFmRel, 300.0f }, { E::kSpill, 40.0f }, { E::kVoices, 1.0f }, { E::kMaster, 0.0f },
+                { E::modSrc(0), (float)excite::kSrcLfo1 }, { E::modDst(0), (float)E::kFmMix }, { E::modDep(0), 70.0f }, { E::modSrc(1), (float)excite::kSrcVel }, { E::modDst(1), (float)E::kFmAmt }, { E::modDep(1), -50.0f } };
+            const auto r0 = run(m, 48000); double wb = 0; float pk = 0; bool fin = true;
+            for (int B : { 16, 512, 4096 }) { const auto x = run(m, 48000, B); for (size_t i = 0; i < x.size(); ++i) wb = std::max(wb, (double)std::fabs(x[i] - r0[i])); }
+            for (float v : r0) { fin &= std::isfinite(v); pk = std::max(pk, std::fabs(v)); }
+            std::snprintf(b, sizeof b, "AMT 0 %.2g, block sizes %.2g, peak %.3f", wz, wb, pk);
+            check(wz == 0.0 && wb == 0.0 && fin && pk > 0.01f && pk < 1.001f, "fm: AMT 0 = no FM; block size, steal, routings", b);
+        }
         // BRIGHTNESS: a held note whose BBD chip / stages change gets the shelf of the new filter (it kept the old one)
         {
             auto shelf = [&](bool sw) {

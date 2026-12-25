@@ -55,7 +55,8 @@ inline void ExciteBBD::diceRoll(std::vector<float>& norm, uint32_t& rng) const
         {
             const int k = i % kLaneParams;
             if (k >= kMod0 && k < kModEnd) continue;                       // the routing slots: below
-            if (k == kLevel) { norm[(size_t)i] = param(i).toNormalised(param(i).def); continue; }
+            if (k == kLevel || k == kBright) {   // (BRIGHTNESS is off the panel since v1.2: rolls leave it at 0)
+                norm[(size_t)i] = param(i).toNormalised(param(i).def); continue; }
         }
         if (i == kMode)
         {
@@ -77,7 +78,7 @@ inline void ExciteBBD::diceRoll(std::vector<float>& norm, uint32_t& rng) const
     pick(kDlStages, 0, 3);                                                   // 512 .. 4096
 #endif
     std::vector<int> targets;
-    for (int k = 0; k < kLaneParams; ++k) if (canMap(k)) targets.push_back(k);
+    for (int k = 0; k < kLaneParams; ++k) if (canMap(k) && k != kBright) targets.push_back(k);
     if (targets.empty()) return;
     for (int l = 0; l < kLanes; ++l)
         for (int m = 0; m < excite::kModSlots; ++m)

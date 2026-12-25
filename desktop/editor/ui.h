@@ -200,6 +200,7 @@ private:
     {
         std::string n = shortName(id);
         if (n.rfind("F ", 0) == 0) n = n.substr(2);
+        if (n.rfind("FM ", 0) == 0) n = n.substr(3);                      // ENVELOPE 1 > FM
         if (n.rfind("Amp ", 0) == 0 && n != "Amp Env") n = n.substr(4);   // the OUTPUT AMP envelope's faders
         if (n.size() > 2 && n[n.size() - 2] == ' ' && (n.back() == '1' || n.back() == '2')) n = n.substr(0, n.size() - 2);
         if (n.size() > 4 && n.compare(n.size() - 4, 4, " Out") == 0) n = n.substr(0, n.size() - 4);   // the output filter's

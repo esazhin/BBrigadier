@@ -40,8 +40,9 @@ inline std::vector<Section> excSections()
         Section s{ x ? "ENVELOPE 2" : "ENVELOPE 1", { 0.92, 0.80, 0.30 }, {}, x, en };
         if (pg == 0) s.ids = x ? std::vector<int>{ E::kEnv2Delay, E::kEnv2Attack, E::kEnv2Decay, E::kEnv2Sustain, E::kEnv2Release, E::kEnv2Vel }
                                : std::vector<int>{ E::kEnvDelay, E::kEnvAttack, E::kEnvDecay, E::kEnvSustain, E::kEnvRelease, E::kEnvVel };
+        else if (pg == 2) s.ids = { E::kFmDly, E::kFmAtt, E::kFmDec, E::kFmSus, E::kFmRel, E::kFmAmt };   // (v1.2: the depth of the FM, Eugene; ENVELOPE 1 only)
         else s.ids = { E::fp(x, kFDly), E::fp(x, kFAtt), E::fp(x, kFDec), E::fp(x, kFSus), E::fp(x, kFRel), E::fp(x, kFEnv) };
-        s.faders = true; s.group = 2 * x + 1; s.gpage = pg; s.gtabs = "AMP|FILTER";
+        s.faders = true; s.group = 2 * x + 1; s.gpage = pg; s.gtabs = x == 0 ? "AMP|FILTER|FM" : "AMP|FILTER";
         return s;
     };
     auto blender = [] {
@@ -75,13 +76,14 @@ inline std::vector<Section> excSections()
         return s;
     };
     // BBD RESONATOR (lane page, group 10): MAIN = 8 core loop controls (Hiss moved to CHIP), CHIP = silicon bench,
-    // TUBE = 9-control cascaded Preamp (with live VU gauge + 3-band EQ) & Power Amp / Edison Bulb stage!
+    // LAB = what reshapes the overtones, TUBE = 9-control cascaded Preamp (with live VU gauge + 3-band EQ) & Power Amp / Edison Bulb stage!
     auto resPage = [](int pg) {
         Section s{ "BBD RESONATOR", { 0.25, 0.80, 0.78 }, {}, 2 };
         if (pg == 0)      s.ids = { E::kInCut, E::kResTune, E::kResFine, E::kFeedback, E::kFbTrack, E::kPolarity, E::kStages, E::kRelDamp };
-        else if (pg == 1) s.ids = { E::kBbdChip, E::kStages, E::kBbdComp, E::kBbdBleed, E::kHiss, E::kStiff, E::kBright };   // (v1.1: + Stiffness / Brightness, Eugene)
+        else if (pg == 1) s.ids = { E::kBbdChip, E::kStages, E::kBbdComp, E::kBbdBleed, E::kHiss };
+        else if (pg == 2) s.ids = { E::kStiff, E::kSpill, E::kSpillLvl, E::kHarm, E::kHarmRatio };   // LAB (v1.2, Eugene's "chip lab"): what reshapes the overtones (Brightness is off the panel: still a param, 10 factory presets use it)
         else              s.ids = { E::kPreTube, E::kPreDrive, E::kTubeBass, E::kTubeMid, E::kTubeTreble, E::kAmpTube, E::kAmpDrive, E::kTubePres, E::kTubeSag };
-        s.group = 10; s.gpage = pg; s.gtabs = "MAIN|CHIP|TUBE";
+        s.group = 10; s.gpage = pg; s.gtabs = "MAIN|CHIP|LAB|TUBE";
         return s;
     };
     // BBD CHORUS (FX page, group 11): MAIN = chorus controls, CHIP = v1.0 BBD chip bench
@@ -110,6 +112,7 @@ inline std::vector<Section> excSections()
                           : pg == 1 ? std::vector<int>{ E::kEx1On, E::kExcShape, E::kExWarp, E::kExSync, E::kExFold }
                           : pg == 2 ? std::vector<int>{ E::kGrMix, E::kGrSize, E::kGrDens, E::kGrSpread, E::kGrPitch, E::kGrFreeze }
                           : pg == 3 ? std::vector<int>{ E::kExcExt }
+                          : pg == 6 ? std::vector<int>{ E::kFmMix, E::kFmPunch, E::kFmDepth, E::kFmRatio }   // (v1.2 FM, its own depth / ratio: shared with the LAB's was weird, Eugene)
                           : pg == 5 ? std::vector<int>{ E::kSmpMix, E::kSmpFile, E::kSmpStart, E::kSmpLen, E::kSmpKey, E::kSmpTune }   // (SAMPLE, Eugene 2026-12-13)
                                     : std::vector<int>{ E::kHamMix, E::kHamHard, E::kHamMass, E::kHamPos, E::kHamThud, E::kHamThudHz };   // (v1.1 HAMMER, Eugene 2026-12-13)
         else s.ids = pg == 0 ? std::vector<int>{ E::kEx2On, E::kEx2Shape, E::kEx2Tune, E::kEx2Fine, E::kEx2Noise, E::kEx2NoiseRate }
@@ -117,18 +120,18 @@ inline std::vector<Section> excSections()
                              : pg == 3 ? std::vector<int>{ E::kSmp2Mix, E::kSmp2File, E::kSmp2Start, E::kSmp2Len, E::kSmp2Key, E::kSmp2Tune }
                                        : std::vector<int>{ E::kGr2Mix, E::kGr2Size, E::kGr2Dens, E::kGr2Spread, E::kGr2Pitch, E::kGr2Freeze };   // (GRAIN 2, Eugene 2026-12-10)
         if (x == 0 && pg == 3) { s.meterRight = 3; s.meterLabel = "IN"; }   // the audio input arriving (before EXT IN), beside EXT IN
-        s.group = 7 + x; s.gpage = pg; s.gtabs = x == 0 ? "OSC|WAVE|GRAIN|EXT|HAMMER|SAMPLE" : "OSC|WAVE|GRAIN|SAMPLE";
+        s.group = 7 + x; s.gpage = pg; s.gtabs = x == 0 ? "OSC|WAVE|GRAIN|EXT|HAMMER|SAMPLE|FM" : "OSC|WAVE|GRAIN|SAMPLE";
         return s;
     };
     std::vector<Section> v = {
         // each exciter: EXCITER -> ENVELOPE (AMP / FILTER) -> FILTER (2 pages) ... both rows lead into the BLENDER
-        exPage(0, 0), exPage(0, 1), exPage(0, 2), exPage(0, 3), exPage(0, 4), exPage(0, 5),
-        env(0, 0, E::kEx1On, 2), env(0, 1, E::kEx1On, 3), flt(0, 0, E::kEx1On, 0), flt(0, 1, E::kEx1On, 1),
+        exPage(0, 0), exPage(0, 1), exPage(0, 2), exPage(0, 3), exPage(0, 4), exPage(0, 5), exPage(0, 6),
+        env(0, 0, E::kEx1On, 2), env(0, 1, E::kEx1On, 3), env(0, 2, E::kEx1On, 3), flt(0, 0, E::kEx1On, 0), flt(0, 1, E::kEx1On, 1),
         exPage(1, 0), exPage(1, 1), exPage(1, 2), exPage(1, 3),
         env(1, 0, E::kEx2On, 6), env(1, 1, E::kEx2On, 7), flt(1, 0, E::kEx2On, 4), flt(1, 1, E::kEx2On, 5),
         blender(),
         bbdIn(),
-        resPage(0), resPage(1), resPage(2),
+        resPage(0), resPage(1), resPage(2), resPage(3),
         { "FEEDBACK",      { 0.35, 0.60, 0.95 }, { E::kFbCut, E::kDrive }, 2 },
         out(0), out(1), out(2), out(3), out(4),
         { "MODULATION",    { 0.70, 0.50, 0.95 }, { kSrcId(1), E::kLfoRate, kSrcId(2), E::kLfo2Rate, kSrcGrid }, 3 },

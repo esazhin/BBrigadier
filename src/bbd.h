@@ -379,6 +379,24 @@ public:
         while (ns_ < ns) { for (int j = ns_ - 1; j >= 0; --j) mem_[(size_t)(2 * j + 1)] = mem_[(size_t)(2 * j)] = mem_[(size_t)j]; ns_ *= 2; }
     }
     int stages() const { return ns_; }
+    // SPILL (voice/spill.h): the chain folded in two; at kSeams places the charge going down and the charge coming back
+    // trade a share, once per BBD clock (a rotation: no charge is lost). angle 0 = off, the chain exactly as without it
+    static constexpr int kSeams = 3;
+    void setSpill(double angle)
+    {
+        seamOn_ = angle > 0.0;
+        if (!seamOn_) return;
+        static constexpr double at[kSeams] = { 0.13, 0.47, 0.85 };        // along the half chain (uneven: no common echo)
+        for (int j = 0; j < kSeams; ++j)
+        {
+            seamP_[j] = std::min((int)(0.5 * ns_ * at[j]), ns_ / 2 - 1);
+            const double t = (j & 1) ? -angle : angle;
+            seamS_[j] = (float)std::sin(t); seamC_[j] = (float)std::cos(t);
+        }
+    }
+    bool spillOn() const { return seamOn_; }
+    const int* seams() const { return seamP_; }
+    double seamSin(int j) const { return seamS_[j]; }
     void clear()
     {
         std::fill(mem_.begin(), mem_.end(), 0.0f);
@@ -431,6 +449,17 @@ public:
     }
 
 private:
+    void spill()
+    {
+        for (int j = 0; j < kSeams; ++j)
+        {
+            int a = imem_ - 1 - seamP_[j], b = imem_ + seamP_[j];
+            if (a < 0) a += ns_;
+            if (b >= ns_) b -= ns_;
+            const float d = mem_[(size_t)a], r = mem_[(size_t)b];
+            mem_[(size_t)a] = seamC_[j] * d - seamS_[j] * r; mem_[(size_t)b] = seamS_[j] * d + seamC_[j] * r;
+        }
+    }
     // The hot loop. Per tick only the real part of each term is formed (the input filter's sum is real; the output
     // filter's states are complex but driven by a real step): see FilterCoef
     template <bool kTaps, int Terms = 0>
@@ -478,6 +507,7 @@ private:
                 const real* g = &fo.T[(size_t)(r * M4o)];
                 real gr[FilterCoef::kMaxM], gi[FilterCoef::kMaxM];
                 for (int m = 0; m < Mout; ++m, g += 4) { gr[m] = g[0] + mu * g[2]; gi[m] = g[1] + mu * g[3]; }
+                if (seamOn_) spill();
                 const real y = mem_[(size_t)imem_];
                 const real delta = y - yold_;
                 yold_ = y;
@@ -519,6 +549,7 @@ private:
     int chip_ = kChipJ60, stageBin_ = kNeutralStageBin;
     std::vector<float> mem_;
     int cap_ = kMaxStages, ns_ = 0, imem_ = 0;
+    bool seamOn_ = false; int seamP_[kSeams] = {}; float seamS_[kSeams] = {}, seamC_[kSeams] = {};
     double pclk_ = 0.0;
     real yold_ = 0.0f;
     unsigned ptick_ = 0;

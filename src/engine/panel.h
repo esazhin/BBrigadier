@@ -47,7 +47,10 @@ inline void ExciteBBD::fillLane(excite::LaneSet& s, const float* p)
     s.inCut = g(kInCut); s.resTune = g(kResTune) + g(kResFine) * 0.01f;
     s.fb = excite::feedbackGain(g(kFeedback)); s.fbTrack = g(kFbTrack) * 0.01f; s.pol = gi(kPolarity);
     s.stages = stagesOf(gi(kStages)); s.bbdChip = gi(kBbdChip); s.bbdComp = g(kBbdComp) * 0.01f; s.bbdBleed = g(kBbdBleed) * 0.01f;
-    s.stiff = g(kStiff) * 0.01f; s.bright = g(kBright) * 0.01f;
+    s.stiff = g(kStiff) * 0.01f; s.bright = g(kBright) * 0.01f; s.harm = g(kHarm) * 0.01f; s.harmRatio = gi(kHarmRatio);
+    s.spill = g(kSpill) * 0.01f; s.spillLvl = g(kSpillLvl);
+    s.fm.mix = g(kFmMix) * 0.01f; s.fm.punch = g(kFmPunch) * 0.03f; s.fm.depth = g(kFmDepth) * 0.01f; s.fm.ratio = gi(kFmRatio); s.fm.dly = g(kFmDly); s.fm.att = g(kFmAtt); s.fm.dec = g(kFmDec);
+    s.fm.sus = g(kFmSus) * 0.01f; s.fm.rel = g(kFmRel); s.fm.amt = g(kFmAmt) * 0.01f;
     s.ham.mix = g(kHamMix) * 0.01f; s.ham.hard = g(kHamHard) * 0.01f; s.ham.mass = g(kHamMass) * 0.01f;
     s.ham.pos = g(kHamPos) * 0.01f; s.ham.thud = g(kHamThud) * 0.01f; s.ham.thudHz = g(kHamThudHz);
     for (int x = 0; x < 2; ++x)

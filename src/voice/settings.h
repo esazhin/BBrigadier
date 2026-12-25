@@ -50,6 +50,9 @@ struct FltSet
     int model = 0;
 };
 
+// EXCITER 1 FM (v1.2) and ENVELOPE 1 > FM: mix / amt 0..1, punch = gain of the hit heard directly, times in ms
+struct FmSet { float mix = 0, punch = 1, dly = 0, att = 0.03f, dec = 300, sus = 1, rel = 8000, amt = 1, depth = 0.6f; int ratio = 1; bool hold() const { return rel >= 7999.0f; } };
+
 // the OUTPUT AMP envelope (v0.7): a VCA on the finished voice, after the resonator (the exciter envelopes only set how
 // long the loop is fed). Off: the voice as before (the loop rings by FEEDBACK / REL DAMP)
 struct AmpSet { float amt = 0;   // 0 = off (transparent) .. 1 = the full VCA
@@ -103,6 +106,9 @@ struct LaneSet
     float bbdComp = 0.0f, bbdBleed = 0.0f;
     float stiff = 0.0f, bright = 0.0f;   // BRIGHTNESS 0..1: in-loop treble give-back (a shelf against the BBD filters' loss)
                                          // STIFFNESS 0..1: in-loop allpass dispersion (piano-like stretched partials)
+    float harm = 0.0f; int harmRatio = 1;  // HARMONICS 0..1 and its operator's ratio (index into kHarmRatios)
+    FmSet fm;
+    float spill = 0.0f, spillLvl = 6.0f;   // SPILL 0..1 (the folded chain's leaks), SPILL LEVEL in dB
     float lfoRate = 4.5f, lfoPitch = 0, lfoFbCut = 0, envPitch = 0;
     int lfo2Shape = 1, lfoMode[2] = { 0, 0 };                // mode: 0 free (per card), 1 retrig (on each note), 2 sync
     float lfo2Rate = 0.3f;

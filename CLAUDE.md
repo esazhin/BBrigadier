@@ -525,3 +525,37 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   44.1 kHz for every key from ~D#4 up (-48 dB each; which keys depends on the clock divider, so on the sample rate).
   Now the gate follows the voice without the bleed (Voice::sigPk_); in chorus / delay the bleed goes to the output only,
   never into the feedback. Anything gated by a level must not be part of that level. Test tails at 44100 too.
+- HARMONICS (v1.2, 2026-12-24, Eugene: FM "more musical" than a staircase of separate harmonics): src/voice/harmonics.h,
+  lane params kHarm / kHarmRatio ("harm", "harmrt": 0.5 1 2 3 5, then 7 1.41 2.76 3.5) appended before the page params, RESONATOR > CHIP tab. An
+  FM reader on the loop's OUTPUT, never fed back (0 = bit-identical, all 40 presets, both engines). Swung head - resting
+  head through a notch at f0: the note's own level never moves. FM INSIDE the loop at ratio 1 made the ring die ~12 dB
+  sooner (prototype); not built.
+  The operator follows the ring's phase (lock-in), else each key press had another tone. GOTCHA: the lock-in's ripple read
+  every 16 samples folds down on high notes (tones 140 Hz beside each harmonic, -27 dB at C6): two poles + a slow slew.
+  Ratios 7 / 1.41 / 2.76 / 3.5 (same day, his OK): the operator has its OWN running phase (ratio x a wrapped carrier
+  clicks at 1.41) and lower ceilings (11 kHz, 0.32 fs: they folded at -40 dB); the first five as tuned by ear.
+  Measure levels with MASTER at -18: its soft clip moved the note by 1 dB. Costs ~0.2 % of a desktop core per voice.
+  BRIGHTNESS left the panel the same day (Eugene: "just not needed"): it only gives back what the loop loses, so held
+  notes and everything below C4 hardly change. Still a param (10 factory presets use it); DICE sets it to 0. Take it off
+  the MPC grid too (tools/mpc_grid_mockup.py, RESONATOR row).
+  MPC skin not regenerated yet (Q-Link / skin indices shift: do it before any MPC build).
+- SPILL (v1.2, 2026-12-24, his name and idea chat): voice/spill.h + bbd::Line::setSpill. The bucket chain folded like a hairpin, at 3
+  places the two halves trade charge (a rotation per BBD clock: lossless, so all-pass: loop gain untouched). Lane params
+  kSpill (100 % = 0.84 rad; the prototype's "45 %" = knob 64) / kSpillLvl (0..18 dB on what lies above the note). C3 at 64 %:
+  overtones 2.68 / 3.80 / 4.73 x. TUNING = the chain's UNWRAPPED phase, closed form, monotonic (Newton per control step): the
+  principal value locked onto other modes. DC-blocker lead compensated (it was +8 ct at C2). Shorter trips = shorter ring:
+  the gain per trip is set for the same decay per second, at most 0.999 (dark chips and high notes still ring shorter).
+  OLD CORNER, left alone: C7, Hi-Fi, 4096 stages, FEEDBACK 99, REL DAMP 0 never dies in the plain engine (-64 dB).
+- FM (v1.2, same day): EXCITER 1 tab FM (kFmMix / kFmPunch, voice/fm_strike.h) = a two-operator source BEFORE exciter 1's envelope and
+  filter, with its OWN kFmDepth / kFmRatio (sharing the ring's knobs was "weird", Eugene); ENVELOPE 1 page FM (DLY..REL, AMT; REL top = "Hold") moves the depth of both,
+  AMT mixes the overtones (0 = bypass; the note itself never thins: Eugene's choice of mix over depth). LESSONS (his ears):
+  an FM strike's share of the note (J0 + the folded sideband) flips sign as the index falls = a DOUBLE STRIKE, so it is topped
+  up; FM of an FM tone = "overdriven attack", so the ring's operator opens as exciter 1's envelope closes (~40 ms); a strike
+  heard only through the loop is a trip late, so PUNCH adds it directly.
+  CHORDS "in overdrive territory" (Eugene): not clipping. The HARMONICS reader bent the whole ring, so every overtone of every
+  note grew sidebands. It now reads through 4 poles at 1.6 x the note (Harmonics::own): BBD Pad chord, 80 %, ratio 3.5: 598 -> 262
+  tones, roughness 0.67 -> 0.24 (plain 0.19). The FM strike WAS too hot for the master's soft clip (a sine is all note):
+  FmStrike::kGain 0.6 = as loud as the saw.
+  New RESONATOR tab LAB = Stiffness, Spill, Spill Level, Harmonics, Harm Ratio (Eugene: "chip lab"). A new page of a box must
+  also be added to the section list in editor_bind.h (resPage(3)), or its tab shows an empty hole.
+  Next ideas (Korg opsix manual): Ring / Filter FM modes for the operator, velocity > ratio in whole steps.

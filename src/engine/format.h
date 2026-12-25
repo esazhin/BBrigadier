@@ -24,6 +24,7 @@ inline bool ExciteBBD::formatValue(int index, float v, std::string& out)
     }
     if (index < 2 * kLaneParams && (index % kLaneParams == kSmpLen || index % kLaneParams == kSmp2Len) && v >= 1999.5f)
     {   out = "Full"; return true; }   // SAMPLE LENGTH at the top: to the end of the file
+    if (index < 2 * kLaneParams && index % kLaneParams == kFmRel && v >= 7999.0f) { out = "Hold"; return true; }   // FM RELEASE at the top: no release
     if (index == kSplitFade)
     {
         const int n = (int)std::lround(v);
