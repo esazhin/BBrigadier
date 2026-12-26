@@ -93,7 +93,7 @@ public:
         kSmpMix, kSmpFile, kSmpStart, kSmpLen, kSmpKey, kSmpTune,      // (v1.1) EXCITER 1 SAMPLE (voice/sample_player.h)
         kSmp2Mix, kSmp2File, kSmp2Start, kSmp2Len, kSmp2Key, kSmp2Tune, // (v1.1) EXCITER 2 SAMPLE
         kHarm, kHarmRatio,                                             // (v1.2) RESONATOR HARMONICS: FM reader after the loop (voice/harmonics.h)
-        kSpill, kSpillLvl,                                             // (v1.2) RESONATOR SPILL: the chain folded on itself, its halves leaking (voice/spill.h)
+        kSpill, kSpillLvl,                                             // (v1.2) RESONATOR SPILL: a second body behind the loop (voice/spill.h)
         kFmMix, kFmPunch, kFmDepth, kFmRatio,                                              // (v1.2) EXCITER 1 FM: a two-operator source (voice/fm_strike.h)
         kFmDly, kFmAtt, kFmDec, kFmSus, kFmRel, kFmAmt,                // (v1.2) ENVELOPE 1 > FM: moves HARMONICS and FM DEPTH
         // (v1.2) MPC skin PAGES: which page a MORE tab shows on the MPC screen (the skin reads them through

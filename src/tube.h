@@ -80,7 +80,7 @@ public:
         sagEnv_ = 0.0f;
         filTemp_ = 0.0f;
         preSm_ = ampSm_ = 0.0f;
-        smInit_ = false;
+        smInit_ = false; seed_ = true;
         preMeter_ = ampMeter_ = 0.0f;
         eqDirty_ = true;
     }
@@ -264,6 +264,18 @@ public:
         float s2Mix = 0, s3Mix = 0, b2 = 0, b3 = 0, tb2 = 0, tb3 = 0, ta1 = 0;
         float preWet = 0, milMix = 0;
 
+        if (seed_)
+        {   // after a reset the stages start at their resting bias: from 0 the first ADAA difference was a step (a tick at
+            // -30 dB when the plugin started, tube on)
+            seed_ = false;
+            const double r1 = asym1 * preSm_, r2 = bias2 * std::clamp((preSm_ - 0.12f) / 0.88f, 0.0f, 1.0f),
+                         r3 = -bias2 * 0.75f * std::clamp((preSm_ - 0.42f) / 0.58f, 0.0f, 1.0f), rp = pwrAsym * ampSm_;
+            for (int c = 0; c < 2; ++c)
+            {
+                adaa1X_[c] = r1; adaa1F_[c] = f1Tanh(r1); adaaPwrX_[c] = rp; adaaPwrF_[c] = f1Tanh(rp);
+                stage2_[c].x = r2; stage2_[c].f = f1Tanh(r2); stage3_[c].x = r3; stage3_[c].f = f1Tanh(r3);
+            }
+        }
         for (int i = 0; i < n; ++i)
         {
             // Per-sample smoothers (~10 ms): completely eliminates clicks & zipper noise across 0%..100%
@@ -477,7 +489,7 @@ private:
     float preSm_ = 0.0f, ampSm_ = 0.0f, drvSmK_ = 0.002f;
     float preCharAmt_ = 0.0f, ampCharAmt_ = 0.0f;
     float bassDb_ = 0.0f, midDb_ = 0.0f, trebDb_ = 0.0f;
-    bool active_ = false, eqActive_ = false, eqDirty_ = true, smInit_ = false;
+    bool active_ = false, eqActive_ = false, eqDirty_ = true, smInit_ = false, seed_ = true;
     int quiet_ = 0;                // samples of silent input (the idle check)
 
     float gridAtt_ = 0.01f, gridRel_ = 0.0005f, sagAtt_ = 0.002f, sagRel_ = 0.0002f;

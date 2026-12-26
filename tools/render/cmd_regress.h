@@ -862,7 +862,8 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
                 check(db(w) < -45.0, "harmonics: aliasing", b);
             }
         }
-        // SPILL (v1.2): the folded chain. In tune at every length / chip, overtones off the harmonics, decays after note off
+        // SPILL (v1.2): the second body behind the loop. The note in tune and as loud as without it, each body's tones where they
+        // belong, nothing thinned, silent after note off
         {
             auto setup = [](Host& h, float spill, float lvl, int stages, int chip, float fb) {
                 for (int i = 0; i < h.e.numParams(); ++i) h.e.set(i, h.e.param(i).def);
@@ -877,27 +878,34 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             double worst = 0; int wn = 0, wst = 0;
             for (int note : { 36, 48, 60 }) for (int st : { 0, 4 }) for (float sp : { 30.0f, 100.0f })
             {
-                Host h; setup(h, sp, 0.0f, st, 0, 90.0f); std::vector<float> L, R; h.run(L, R, 52800, { mpc::MidiEvent::noteOn(0, note, 100, 0) });
+                Host h; setup(h, sp, 100.0f, st, 0, 90.0f); std::vector<float> L, R; h.run(L, R, 52800, { mpc::MidiEvent::noteOn(0, note, 100, 0) });
                 const double f0 = 440.0 * std::exp2((note - 69) / 12.0); double best = 0, at = 0;
                 for (double c = -30; c <= 30; c += 1.0) { const double a = amp(L, f0 * std::exp2(c / 1200), 4800, 48000); if (a > best) { best = a; at = c; } }
                 if (std::fabs(at) > std::fabs(worst)) { worst = at; wn = note; wst = st; }
             }
             std::snprintf(b, sizeof b, "worst %+.0f ct (note %d, stages #%d)", worst, wn, wst);
             check(std::fabs(worst) <= 3.0, "spill: in tune (30 / 100 %, 64 / 1024 stages)", b);
-            {   // C3 at 64 %: overtones at 2.68, 3.80 x the note, not 2 and 3; SPILL LEVEL lifts them, the note stays
-                auto get = [&](float lvl) { Host h; setup(h, 64.0f, lvl, 4, 0, 90.0f); std::vector<float> L, R; h.run(L, R, 28800, { mpc::MidiEvent::noteOn(0, 48, 100, 0) }); return L; };
-                const auto x0 = get(0.0f), x12 = get(12.0f); const double f0 = 440.0 * std::exp2((48 - 69) / 12.0);
+            {   // C3 at the knob places where each body stands alone (24 odd, 52 bell, 77 gong, 100 bar), against the plain note
+                auto get = [&](float sp, float lvl) { Host h; setup(h, sp, lvl, 4, 0, 90.0f); std::vector<float> L, R; h.run(L, R, 28800, { mpc::MidiEvent::noteOn(0, 48, 100, 0) }); return L; };
                 auto dB = [](double v) { return 20.0 * std::log10(v + 1e-12); };
-                const double n0 = dB(amp(x0, f0, 4800, 24000)), o0 = dB(amp(x0, 2.68 * f0, 4800, 24000)), h2 = dB(amp(x0, 2.0 * f0, 4800, 24000));
-                const double dn = dB(amp(x12, f0, 4800, 24000)) - n0, dO = dB(amp(x12, 2.68 * f0, 4800, 24000)) - o0;
-                std::snprintf(b, sizeof b, "2.68 x at %.0f dB, 2 x at %.0f; level +12: overtone %+.1f, note %+.1f", o0 - n0, h2 - n0, dO, dn);
-                check(o0 - n0 > -30.0 && h2 - o0 < -12.0 && std::fabs(dO - 12.0) < 1.5 && std::fabs(dn) < 0.5, "spill: bar overtones, level lifts only them", b);
+                const double f0 = 440.0 * std::exp2((48 - 69) / 12.0); const auto x0 = get(0.0f, 100.0f), xz = get(70.0f, 0.0f); const double n0 = dB(amp(x0, f0, 4800, 24000));
+                double weak = 999, note = 0, thin = 0; const float at[4] = { 24.0f, 52.0f, 77.0f, 100.0f }; bool same = true;
+                for (size_t i = 0; i < x0.size(); ++i) same &= x0[i] == xz[i];
+                for (int body = 0; body < 4; ++body)
+                {
+                    const auto x = get(at[body], 100.0f);
+                    for (int i = 0; i < 3; ++i) weak = std::min(weak, dB(amp(x, f0 * excite::Spill::ratio(body, i), 4800, 24000)) - n0);
+                    note = std::max(note, std::fabs(dB(amp(x, f0, 4800, 24000)) - n0));
+                    for (int k = 2; k <= 9; ++k) thin = std::min(thin, dB(amp(x, k * f0, 4800, 24000)) - dB(amp(x0, k * f0, 4800, 24000)));
+                }
+                std::snprintf(b, sizeof b, "weakest of the first 3 tones %.0f dB re the note, the note moves %.1f dB, a harmonic loses %.1f dB at most, LEVEL 0 = off: %s", weak, note, -thin, same ? "yes" : "NO");
+                check(weak > -22.0 && note < 1.0 && thin > -3.5 && same, "spill: odd / bell / gong / bar added, nothing thinned", b);
             }
             {   // released at 105 % feedback, REL DAMP off: every note must fall
                 double slow = -999; int sn = 0;
                 for (int chip : { 0, 2, 3 }) for (int st : { 0, 4 }) for (int note : { 36, 60, 84 }) for (float sp : { 20.0f, 100.0f })
                 {
-                    Host h; setup(h, sp, 18.0f, st, chip, 105.0f); std::vector<float> L, R, T, TR;
+                    Host h; setup(h, sp, 150.0f, st, chip, 105.0f); std::vector<float> L, R, T, TR;
                     h.run(L, R, 24000, { mpc::MidiEvent::noteOn(0, note, 100, 0) }); h.run(T, TR, 120000, { mpc::MidiEvent::noteOff(0, note, 0) });
                     double e0 = 0, e1 = 0; for (int i = 0; i < 9600; ++i) { e0 += (double)T[(size_t)(12000 + i)] * T[(size_t)(12000 + i)]; e1 += (double)T[(size_t)(110000 + i)] * T[(size_t)(110000 + i)]; }
                     const double d = 10.0 * std::log10((e1 + 1e-12) / (e0 + 1e-12)); if (e0 > 1e-6 && d > slow) { slow = d; sn = note; }
@@ -907,7 +915,7 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             }
             {   // block size, a routing (LFO), a steal, switched on / off mid-note, automatic stage halving
                 auto run = [&](int B) {
-                    Host h; setup(h, 0.0f, 9.0f, 6, 3, 90.0f); h.e.set(E::kVoices, 2.0f); h.e.set(E::kAnalog, 60.0f); h.e.set(E::kMaster, 0.0f); h.e.set(E::kEnvSustain, 60.0f);
+                    Host h; setup(h, 0.0f, 150.0f, 6, 3, 90.0f); h.e.set(E::kVoices, 2.0f); h.e.set(E::kAnalog, 60.0f); h.e.set(E::kMaster, 0.0f); h.e.set(E::kEnvSustain, 60.0f);
                     h.e.set(E::modSrc(0), (float)excite::kSrcLfo1); h.e.set(E::modDst(0), (float)E::kSpill); h.e.set(E::modDep(0), 60.0f);
                     std::vector<float> L, R;
                     h.runB(L, R, 24576, B, { mpc::MidiEvent::noteOn(0, 40, 120, 0), mpc::MidiEvent::noteOn(0, 88, 90, 5000), mpc::MidiEvent::noteOn(0, 52, 127, 11000), mpc::MidiEvent::noteOff(0, 88, 15000) });
@@ -921,6 +929,39 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
                 std::snprintf(b, sizeof b, "worst difference %.2g, peak %.3f", wd, pk);
                 check(wd == 0.0 && fin && pk > 0.01f && pk < 1.001f, "spill: block size, steal, routing, live switches", b);
             }
+        }
+        {   // SPILL alone: harmonics that fade through nothing and come back turned round, and a card retuned while it rings:
+            // no click (nothing above 10 kHz; Eugene's FM Chord Monster clicked)
+            double worst = -999;
+            for (float k : { 0.13f, 0.24f, 0.52f, 1.0f }) for (int turn : { 0, 1 })
+            {
+                excite::Spill sp; sp.prepare(48000.0); std::vector<double> y; double ph = 0;
+                for (int i = 0; i < 48000; ++i)
+                {
+                    const double f0 = turn && i >= 24000 ? 233.0 : 196.0, env = turn ? std::min(1.0, std::fabs(i - 24000) / 480.0) : 1.0;
+                    if (turn && i == 24000) sp.jump();
+                    if (i % 16 == 0) sp.control(k, 1.0f, f0);
+                    ph += 2 * M_PI * f0 / 48000.0; double x = 0.5 * std::sin(ph);
+                    for (int h : { 3, 5, 7, 9 }) x += (turn ? 0.1 : 0.1 * std::sin(2 * M_PI * i / 9600.0)) * std::sin(h * ph);
+                    y.push_back(env * sp.tick((float)x));
+                }
+                for (int a = 9600; a + 512 < 48000; a += 128)
+                {
+                    double hf = 0;
+                    for (int b10 = 107; b10 < 240; b10 += 6) { double re = 0, im = 0; for (int i = 0; i < 512; ++i) { const double w = 0.5 - 0.5 * std::cos(2 * M_PI * i / 512), p = 2 * M_PI * b10 * i / 512.0; re += w * y[(size_t)(a + i)] * std::cos(p); im += w * y[(size_t)(a + i)] * std::sin(p); } hf = std::max(hf, std::hypot(re, im) / 128.0); }
+                    worst = std::max(worst, 20 * std::log10(hf + 1e-12));
+                }
+            }
+            std::snprintf(b, sizeof b, "most above 10 kHz: %.0f dB", worst);
+            check(worst < -75.0, "spill: no click (harmonic turning round, retuned card)", b);
+            double tick = 0;                                                    // the tubes start silent
+            for (int pre = 0; pre < 4; ++pre) for (int amp = 0; amp < 4; ++amp) for (float d : { 0.2f, 0.6f, 1.0f })
+            {
+                excite::LaneTube t; t.prepare(48000.0); t.set(pre, d, 0, 0, 0, amp, d, 0.2f, 0.3f); float l[256] = {}, r[256] = {}; t.process(l, r, 256);
+                for (float v : l) tick = std::max(tick, (double)std::fabs(v));
+            }
+            std::snprintf(b, sizeof b, "peak on silence after a reset %.2g", tick);
+            check(tick < 2e-3, "tube: no tick at the start", b);
         }
         // EXCITER 1 FM + ENVELOPE 1 > FM (v1.2): heard at once, no double strike, the FM stays / fades / is bypassed as set
         {

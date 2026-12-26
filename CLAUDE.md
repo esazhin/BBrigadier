@@ -539,13 +539,18 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   notes and everything below C4 hardly change. Still a param (10 factory presets use it); DICE sets it to 0. Take it off
   the MPC grid too (tools/mpc_grid_mockup.py, RESONATOR row).
   MPC skin not regenerated yet (Q-Link / skin indices shift: do it before any MPC build).
-- SPILL (v1.2, 2026-12-24, his name and idea chat): voice/spill.h + bbd::Line::setSpill. The bucket chain folded like a hairpin, at 3
-  places the two halves trade charge (a rotation per BBD clock: lossless, so all-pass: loop gain untouched). Lane params
-  kSpill (100 % = 0.84 rad; the prototype's "45 %" = knob 64) / kSpillLvl (0..18 dB on what lies above the note). C3 at 64 %:
-  overtones 2.68 / 3.80 / 4.73 x. TUNING = the chain's UNWRAPPED phase, closed form, monotonic (Newton per control step): the
-  principal value locked onto other modes. DC-blocker lead compensated (it was +8 ct at C2). Shorter trips = shorter ring:
-  the gain per trip is set for the same decay per second, at most 0.999 (dark chips and high notes still ring shorter).
-  OLD CORNER, left alone: C7, Hi-Fi, 4096 stages, FEEDBACK 99, REL DAMP 0 never dies in the plain engine (-64 dB).
+- SPILL (v1.2; REBUILT 2026-12-25, his design round by round, by ear): voice/spill.h = a second body BEHIND the loop, added to the full
+  voice: ringing combs + 4 tones that follow the voice's level. SPILL walks odd harmonics (3 5 7 9) > bell > gong > bar (his: "only
+  odd metallic comb stuff", no octaves, "enriching ... not thin it out", no slide, an even knob); SPILL LEVEL = how much, 0..150 %,
+  100 = the approved prototype. Ids "spill", "spillamt" ("spilllv" was the first one's, in dB: ignored). Each body alone: knob 24 / 52 / 77 / 100.
+  LESSONS: a phaser or an in-loop change THINS (a loop rings only where the exciter feeds it: the first SPILL, c993571, had hot spots at
+  51 / 78 % and gaps); ratios must be FIXED and crossfaded (moving ones = "the pitch goes down"); generated tones on a harmonic must lock to
+  its phase or they cancel it; a notch at f0 keeps the note; even knob = kWarp, from measured loudness-spectrum steps.
+  CLICKS found with his FM Chord Monster (same day): an odd tone's phase flipped at once when its harmonic faded through nothing (now
+  eased over ~4 ms), and a card taken for another key kept the old key's ring (Spill::jump: starts empty, 12 ms later). Also the TUBE
+  ticked once after every reset (ADAA started from 0, not its bias: LaneTube seed_). To hunt clicks: MASTER -24, drives to 0 (AMP TUBE 0
+  is a tube type, NOT off), then > 10 kHz bursts against note times; a tube turns bright tones into bursts that are not clicks.
+  Two slots per card (neighbours never share one); at 0 or LEVEL 0 nothing runs. ~0.15 % of a desktop core per voice; MPC not measured.
 - FM (v1.2, same day): EXCITER 1 tab FM (kFmMix / kFmPunch, voice/fm_strike.h) = a two-operator source BEFORE exciter 1's envelope and
   filter, with its OWN kFmDepth / kFmRatio (sharing the ring's knobs was "weird", Eugene); ENVELOPE 1 page FM (DLY..REL, AMT; REL top = "Hold") moves the depth of both,
   AMT mixes the overtones (0 = bypass; the note itself never thins: Eugene's choice of mix over depth). LESSONS (his ears):

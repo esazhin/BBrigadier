@@ -316,9 +316,9 @@ inline void ExciteBBD::addLaneParams(int l)
     // (v1.2) HARMONICS: an FM reader on the resonator's ring, after the loop (0 = off; voice/harmonics.h)
     P_(floatParam ("harm",    "Harmonics",   0.0f, 100.0f, 0.0f, "%", 0));
     P_(choiceParam("harmrt",  "Harm Ratio",  std::vector<std::string>(excite::kHarmRatioNames, excite::kHarmRatioNames + excite::kNumHarmRatios), 1));
-    // (v1.2) SPILL: the bucket chain folded on itself, its halves leaking into each other (0 = off; voice/spill.h)
+    // (v1.2) SPILL: a second body behind the loop: odd harmonics > bell > gong > bar (0 = off; voice/spill.h)
     P_(floatParam ("spill",   "Spill",       0.0f, 100.0f, 0.0f, "%", 0));
-    P_(floatParam ("spilllv", "Spill Level", 0.0f, 18.0f, 6.0f, "dB", 1));     // how much louder the overtones it makes are
+    P_(floatParam ("spillamt","Spill Level", 0.0f, 150.0f, 100.0f, "%", 0));    // how much of it is added ("spilllv" was the first SPILL's, in dB)
     // (v1.2) EXCITER 1 FM: a two-operator source with its own DEPTH and RATIO; PUNCH = the hit heard directly (33 % = as it
     // goes into the loop), not one loop trip later
     P_(floatParam ("fmmix",   "FM Mix",      0.0f, 100.0f, 0.0f, "%", 0));

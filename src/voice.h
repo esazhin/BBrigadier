@@ -61,6 +61,7 @@ public:
         stiffTab_ = &StiffTable::get(sr);
         ham_.prepare(sr);
         harm_.prepare(sr);
+        spill_.prepare(sr);
         hpR_ = (float)(1.0 - 2.0 * M_PI * 0.5 / sr);   // in-loop DC block: 0.5 Hz (3 Hz left low fundamentals ~10 ct sharp of their overtones)
         // tolerances: a fixed draw per card (as -1..1, scaled by ANALOG when used)
         mpc::dsp::Xorshift32 r(0xC0FFEEu + 7919u * (uint32_t)card);
@@ -72,7 +73,7 @@ public:
     }
     void reset()
     {
-        bbd_.clear(); comp_.reset(); inLp_.reset(); heatBp_.reset(); eqFb_.reset(); dc_.reset(); for (int i = 0; i < kApN; ++i) apX_[i] = apY_[i] = 0.0f; shelf_.reset(); shF0_ = -1.0; shTab_ = -1; ham_.clear(); hamY_ = 0.0f; harm_.reset(); spLvl_.reset(); spNow_ = 0.0; bbd_.setSpill(0.0); startPend_ = false;
+        bbd_.clear(); comp_.reset(); inLp_.reset(); heatBp_.reset(); eqFb_.reset(); dc_.reset(); for (int i = 0; i < kApN; ++i) apX_[i] = apY_[i] = 0.0f; shelf_.reset(); shF0_ = -1.0; shTab_ = -1; ham_.clear(); hamY_ = 0.0f; harm_.reset(); spill_.reset(); startPend_ = false;
         for (auto& f : flt_) f.reset();
         for (int k = 0; k < 2; ++k) { env_[k].reset(); osc_[k].reset(); nHold_[k] = 0; nPh_[k] = 0; }
         ampEnv_.reset(); fmEnv_.reset(); fmLvl_ = 0.0f; fmOpen_ = 1.0f; fmOsc_.reset(); fmDirect_ = 0.0f;
@@ -178,13 +179,14 @@ public:
         if (!active_)
         {
             for (auto& f : flt_) f.unlatch();
-            harm_.restart(); spLvl_.reset(); spNow_ = -1.0;            // (SPILL: at once, not gliding from the last note's)
+            harm_.restart(); spill_.restart();
             // a fresh card: free-running oscillators (random start phases), the chain at the selected length
             osc_[0].reset(rng_.nextFloat()); osc_[1].reset(rng_.nextFloat());
             stagesNow_ = stagesSel_; bbd_.resizeKeep(stagesNow_); clockNow_ = 0.0;
             wyNow_[0] = xyWeight(s.xyY, 0); wyNow_[1] = xyWeight(s.xyY, 1);
         }
         if (retrigger && stagesNow_ != stagesSel_) { stagesNow_ = stagesSel_; bbd_.resizeKeep(stagesNow_); clockNow_ = 0.0; }
+        if (starting_) spill_.jump();                                 // (a steal: silent now)
         quietSamples_ = 0;
         gate_ = true; active_ = true; peak_ = sigPk_ = 1.0f; ctrl_ = 0;   // (ctrl_ 0: the first sample runs a control step)
         relMute_ = 1.0f;
@@ -558,24 +560,9 @@ private:
         // (hysteresis: no flapping) it grows back towards the selected length (a bend / glide / LFO that went up and came
         // down again). (It used to wait for half of maxClk: a note whose own clock sits in the top half - which note-on
         // picks - never got its length back after a bend; MPC, kMaxClock 48: 512 stages before, 256 after)
-        // SPILL: the folded chain lags a note less than its length says, so its clock runs faster (spEff x). effOf()
-        // returns that factor for the present length: the leaks sit on whole buckets, so it is solved again per length
-        const double spT = SpillTune::kTop * (double)s.spill;
-        if (spNow_ < 0.0) spNow_ = spT; else { spNow_ += 0.14 * (spT - spNow_); if (std::fabs(spT - spNow_) < 1e-5) spNow_ = spT; }   // (~2 ms steps, 7 ms)
-        double spGd = 1.0;                                                // the chain's group delay at f0 / its phase delay
-        auto effOf = [&]() {
-            bbd_.setSpill(spNow_);
-            if (!bbd_.spillOn()) return 1.0;
-            // (the loop's DC blocker leads a little; in the shorter trip that bent C2 up by 8 ct at 100 %)
-            const double target = 2.0 * M_PI * f0 * chain + std::min(1.0, 5.0 * spNow_ / SpillTune::kTop) * std::arg(hHp);
-            double gd = 1.0; const double wc = SpillTune::solve(bbd_, target, gd);
-            spGd = gd * wc / target;
-            return target / (wc * stagesNow_);
-        };
-        double spEff = effOf();
-        while (2.0 * spEff * stagesNow_ / (chain * sr_) > maxClk && stagesNow_ > 64) { stagesNow_ >>= 1; bbd_.resizeKeep(stagesNow_); spEff = effOf(); jump = true; }
-        while (stagesNow_ < stagesSel_ && 4.0 * spEff * stagesNow_ / (chain * sr_) < 0.8 * maxClk) { stagesNow_ <<= 1; bbd_.resizeKeep(stagesNow_); spEff = effOf(); jump = true; }
-        const double clockTarget = std::min(2.0 * spEff * stagesNow_ / (chain * sr_), maxClk);
+        while (2.0 * stagesNow_ / (chain * sr_) > maxClk && stagesNow_ > 64) { stagesNow_ >>= 1; bbd_.resizeKeep(stagesNow_); jump = true; }
+        while (stagesNow_ < stagesSel_ && 4.0 * stagesNow_ / (chain * sr_) < 0.8 * maxClk) { stagesNow_ <<= 1; bbd_.resizeKeep(stagesNow_); jump = true; }
+        const double clockTarget = std::min(2.0 * stagesNow_ / (chain * sr_), maxClk);
         if (jump) clockNow_ = clockTarget;
         clockStep_ = (clockTarget - clockNow_) / 16.0;
 
@@ -584,11 +571,11 @@ private:
         // unreachable f0 over-boosts that lower mode past unity (infinite self-oscillation that defeats REL DAMP).
         // Past that ceiling, drop the EQ boost to 0 dB (loop magnitude <= 1 everywhere) and match REL DAMP to the
         // actual loop period; unclamped notes are completely untouched.
-        const bool clamped = (period - rest < 4.0 / sr_) || (2.0 * spEff * stagesNow_ / (chain * sr_) > maxClk);
+        const bool clamped = (period - rest < 4.0 / sr_) || (2.0 * stagesNow_ / (chain * sr_) > maxClk);
         double eqPeriod = period;
         if (clamped)
         {
-            const double actualChain = 2.0 * spEff * stagesNow_ / (clockTarget * sr_);
+            const double actualChain = 2.0 * stagesNow_ / (clockTarget * sr_);
             eqPeriod = actualChain + rest;
         }
 
@@ -601,11 +588,8 @@ private:
         if (s.fm.mix > 0.0f)
             fmOsc_.control(s.fm.amt > 0.0f ? (float)Harmonics::topIndex(f0, s.fm.ratio) * s.fm.depth * s.fm.depth * fmLvl_ * (0.35f + 0.65f * velNorm_) : 0.0f, s.fm.ratio, s.fm.amt, f0, sr_);
 
-        // SPILL LEVEL: what lies above the note, lifted (fading in over the knob's first 20 %, so 0 % is exactly no SPILL)
-        spOn_ = bbd_.spillOn();
-        if (spOn_) spLvl_.control(std::min(1.0f, 5.0f * (float)(spNow_ / SpillTune::kTop)) * (std::pow(10.0f, 0.05f * s.spillLvl) - 1.0f), (s.pol == 1 ? 0.5 : 1.0) / eqPeriod, sr_);
-        // the time one trip takes at f0 against the period: the folded chain's energy comes round sooner
-        const double trip = spOn_ && !clamped ? (chain * spGd + rest) / period : 1.0;
+        // SPILL: the second body, tuned to what the loop really rings at
+        spill_.control(s.spill, s.spillLvl, (s.pol == 1 ? 0.5 : 1.0) / eqPeriod);
 
         // Require at least two loop periods of continuous quiet, even on low notes.
         quietWindow_ = (int)std::ceil(sr_ * std::max(0.040, 2.0 * eqPeriod));
@@ -629,16 +613,6 @@ private:
             eqGiveBack = loss < 1.0 ? std::clamp(1.0 - std::log(gt / fb) / std::log(loss), t, 1.0) : t;
             gNow = (float)(gt / std::pow(loss, 1.0 - eqGiveBack));
         }
-        // SPILL: more trips per second = a shorter ring at the same gain. The gain per trip is set for the same decay per
-        // second (never above 0.999, the limit after note off: a loop that decayed still decays)
-        if (spOn_ && !clamped && gNow > 0.0f && gNow < 1.0f)
-        {
-            const double net = std::min(1.0, (double)gNow * std::pow(loss, 1.0 - eqGiveBack));
-            gNow = (float)std::clamp((double)gNow * std::pow(net, trip - 1.0), 0.0, std::max(0.999, (double)gNow));
-            // (after note off a little more room on high notes: the loop's real gain is ~0.1 % over the computed one, and
-            // C7 at FEEDBACK 99 %, REL DAMP 0 never died - without SPILL one such corner is left as it always was)
-            if (!gate_) gNow = std::min(gNow, (float)(1.0 - std::max(0.001, 0.003 * std::min(1.0, f0 / 1000.0))));
-        }
         // Progressive resonance width across stage counts: tighter/more focused in lower modes (64..256),
         // smoothly widening towards open broadband resonance at 2048..4096 (no harsh Q=2 / +9 dB filter spikes).
         static constexpr float kStageEqQ[bbd::kNumStageBins] = { 1.45f, 1.30f, 1.15f, 1.00f, 0.88f, 0.72f, 0.58f };
@@ -658,7 +632,7 @@ private:
             // A CLAMPED note's real mode sits below f0, where the loop filters lose less than the loss at f0 says: there
             // the flat gain takes the whole T60 (netLoss 1), so the loop decays at least that fast (the 2026-12-10 fix)
             const double netLoss = clamped ? 1.0 : std::min(1.0, eqDb < 0.05f ? loss : loss * std::pow(10.0, eqDb / 20.0));
-            gNow = std::min(gNow, (float)(std::pow(10.0, -3.0 * eqPeriod * trip / t60) / netLoss));
+            gNow = std::min(gNow, (float)(std::pow(10.0, -3.0 * eqPeriod / t60) / netLoss));
             muteK_ = (float)std::pow(10.0, -3.0 / (t60 * sr_));
         }
         fbStep_ = (gNow - fbNow_) / 16.0f;
@@ -766,7 +740,7 @@ private:
         fbOut_ = mpc::dsp::sanitize((s.pol == 1 ? -fbNow_ : fbNow_) * sat);
         // (HAMMER: the wave it launches reaches the bridge at once - heard with the loop's output, not one loop trip later)
         const float harm = harm_.on() ? harm_.tick(y) : 0.0f;             // (after the loop: nothing of it goes back in)
-        const float over = spOn_ ? spLvl_.tick(y) : 0.0f;                 // SPILL LEVEL
+        const float over = spill_.on() ? spill_.tick(y + hamDirect_ + fmDirect_ + harm) : 0.0f;    // SPILL (after the loop too)
         const float out = dc_.process((1.0f - s.mix) * exc + s.mix * (y + bleed + hamDirect_ + fmDirect_ + harm + over)) + thud;
         peak_ = std::max(std::fabs(out), peak_ * kPeak_);
         sigPk_ = std::max(std::fabs(out - s.mix * bleed), sigPk_ * kPeak_);
@@ -816,7 +790,7 @@ private:
     const StiffTable* stiffTab_ = nullptr;
     SamplePlayer smp_[2];
     Harmonics harm_;
-    SpillLevel spLvl_; double spNow_ = 0.0; bool spOn_ = false;
+    Spill spill_;
     Hammer ham_; float hamY_ = 0.0f, hamDirect_ = 0.0f; double hamPos_ = 0.0;
     bool shOn_ = false; double shF0_ = -1.0, shDb_ = 0.0; float shB_ = -1.0f, shG_ = -1.0f; int shTab_ = -1;
     bool startPend_ = false; int startVel_ = 0;   // HAMMER / SAMPLE start due at the next control step (noteOn)

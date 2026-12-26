@@ -108,7 +108,7 @@ struct LaneSet
                                          // STIFFNESS 0..1: in-loop allpass dispersion (piano-like stretched partials)
     float harm = 0.0f; int harmRatio = 1;  // HARMONICS 0..1 and its operator's ratio (index into kHarmRatios)
     FmSet fm;
-    float spill = 0.0f, spillLvl = 6.0f;   // SPILL 0..1 (the folded chain's leaks), SPILL LEVEL in dB
+    float spill = 0.0f, spillLvl = 1.0f;   // SPILL 0..1 (which body), SPILL LEVEL 0..1.5 (how much of it)
     float lfoRate = 4.5f, lfoPitch = 0, lfoFbCut = 0, envPitch = 0;
     int lfo2Shape = 1, lfoMode[2] = { 0, 0 };                // mode: 0 free (per card), 1 retrig (on each note), 2 sync
     float lfo2Rate = 0.3f;
