@@ -332,8 +332,26 @@ inline void ExciteBBD::addLaneParams(int l)
     P_(floatParam("fmsus",   "FM Sustain", 0.0f, 100.0f, 100.0f, "%", 0));
     P_(floatParam("fmrel",   "FM Release", 1.0f, 8000.0f, 8000.0f, "ms", 0, 0.333f));
     P_(floatParam("fmamt",   "FM Amount", 0.0f, 100.0f, 100.0f, "%", 0));
+    // (v1.2) EXCITER 2: HAMMER, FM and ENVELOPE 2 > FM, as exciter 1's (Eugene 2026-12-26)
+    P_(floatParam ("ham2mix", "Hammer 2",      0.0f, 100.0f, 0.0f, "%", 0));
+    P_(floatParam ("ham2hard", "Hardness 2",    0.0f, 100.0f, 30.0f, "%", 0));
+    P_(floatParam ("ham2mass", "Mass 2",        0.0f, 100.0f, 40.0f, "%", 0));
+    P_(floatParam ("ham2pos", "Strike Pos 2",  2.0f, 50.0f, 12.5f, "%", 1));
+    P_(floatParam ("ham2thud", "Thud 2",        0.0f, 100.0f, 0.0f, "%", 0));
+    P_(logParam   ("ham2thz", "Thud Pitch 2",  25.0f, 400.0f, 80.0f, "Hz", 0));
+    P_(floatParam ("fm2mix", "FM 2 Mix",      0.0f, 100.0f, 0.0f, "%", 0));
+    P_(floatParam ("fm2punch", "FM 2 Punch",    0.0f, 100.0f, 33.0f, "%", 0));
+    P_(floatParam ("fm2depth", "FM 2 Depth",    0.0f, 100.0f, 60.0f, "%", 0));
+    P_(choiceParam("fm2ratio", "FM 2 Ratio",    std::vector<std::string>(excite::kHarmRatioNames, excite::kHarmRatioNames + excite::kNumHarmRatios), 1));
+    P_(floatParam("fm2dly", "FM 2 Delay", 0.0f, 2000.0f, 0.0f, "ms", 0, 0.45f));
+    P_(floatParam("fm2att", "FM 2 Attack", 0.03f, 5000.0f, 0.03f, "ms", 2, 0.28f));
+    P_(floatParam("fm2dec", "FM 2 Decay", 1.0f, 8000.0f, 300.0f, "ms", 0, 0.333f));
+    P_(floatParam("fm2sus", "FM 2 Sustain", 0.0f, 100.0f, 100.0f, "%", 0));
+    P_(floatParam("fm2rel", "FM 2 Release", 1.0f, 8000.0f, 8000.0f, "ms", 0, 0.333f));
+    P_(floatParam("fm2amt", "FM 2 Amount", 0.0f, 100.0f, 100.0f, "%", 0));
     // (v1.2) MPC skin pages: the page a MORE tab shows on the MPC screen (UI state only; tools/mpc_grid_mockup.py)
-    P_(pageParam("pgexc", "Exc More Page", { "Osc", "Filter 1", "Filter 2", "Grain", "Hammer", "Sample" }));
+    P_(pageParam("pgexc", "Exc More Page", { "Osc", "Filter 1", "Filter 2", "Grain", "Hammer", "Sample", "FM 1", "FM 2" }));
     P_(pageParam("pgout", "Out More Page", { "Filter", "Voice" }));
     P_(pageParam("pgmod", "Routing Page",  { "1-4", "5-8", "9-12", "13-16" }));
+    P_(pageParam("pgres", "Reson More Page", { "Tubes", "Chip Lab" }));
 }

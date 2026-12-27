@@ -7,11 +7,12 @@ inline bool ExciteBBD::formatValue(int index, float v, std::string& out)
 {
     char b[32];
     if (index == kSplit) { out = noteName((int)std::lround(v)); return true; }
-    if (index < 2 * kLaneParams && (index % kLaneParams == kHamHard || index % kLaneParams == kHamMass))
+    const int lp = index < 2 * kLaneParams ? index % kLaneParams : -1;
+    if (lp == kHamHard || lp == kHamMass || lp == kHam2Hard || lp == kHam2Mass)
     {   // HAMMER dials show what the hammer is (Eugene): tip material / weight, then the value
         static const char* const tip[] = { "Felt", "Felt/Wood", "Wood", "Plastic", "Steel" };
         static const char* const wt[] = { "Light", "Mallet", "Hammer", "Sledge", "Forge", "Press" };
-        const bool hard = index % kLaneParams == kHamHard;
+        const bool hard = lp == kHamHard || lp == kHam2Hard;
         const int z = hard ? std::min(4, (int)(v / 20.0f)) : std::min(5, (int)(v / 16.67f));
         std::snprintf(b, sizeof b, "%s %d", hard ? tip[z] : wt[z], (int)std::lround(v)); out = b;
         return true;
@@ -24,7 +25,7 @@ inline bool ExciteBBD::formatValue(int index, float v, std::string& out)
     }
     if (index < 2 * kLaneParams && (index % kLaneParams == kSmpLen || index % kLaneParams == kSmp2Len) && v >= 1999.5f)
     {   out = "Full"; return true; }   // SAMPLE LENGTH at the top: to the end of the file
-    if (index < 2 * kLaneParams && index % kLaneParams == kFmRel && v >= 7999.0f) { out = "Hold"; return true; }   // FM RELEASE at the top: no release
+    if ((lp == kFmRel || lp == kFm2Rel) && v >= 7999.0f) { out = "Hold"; return true; }   // FM RELEASE at the top: no release
     if (index == kSplitFade)
     {
         const int n = (int)std::lround(v);

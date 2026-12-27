@@ -490,6 +490,7 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             h.e.set(E::modSrc(0), (float)excite::kSrcLfo1); h.e.set(E::modDst(0), (float)E::kLevel); h.e.set(E::modDep(0), 30.0f);
             h.e.set(E::kExcExt, 60.0f);
             h.e.set(E::kSmpMix, 60.0f); h.e.set(E::kSmpLen, 2000.0f); h.e.set(E::kSmp2Mix, 40.0f);   // (SAMPLE: it allocates nothing either)
+            h.e.set(E::kHamMix, 30.0f); h.e.set(E::kFmMix, 30.0f); h.e.set(E::kHam2Mix, 30.0f); h.e.set(E::kHam2Thud, 50.0f); h.e.set(E::kFm2Mix, 30.0f);
             const int B = 64;
             std::vector<float> bl(B), br(B), il(B), ir(B);
             float* outs[2] = { bl.data(), br.data() }; const float* ins[2] = { il.data(), ir.data() };
@@ -763,20 +764,25 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
         }
         // HAMMER = exciter 1's source: silent with its valve shut, XY Y at exciter 2, or its LEVEL at 0 (thud included)
         {
+            for (int x = 0; x < 2; ++x)
+            {
             auto run = [&](int mode) {
                 Host h; h.e.setProgram(0); h.e.reset();
-                h.e.set(E::kHiss, 0.0f); h.e.set(E::kHamMix, 100.0f); h.e.set(E::kHamThud, 80.0f);
-                if (mode == 1) h.e.set(E::kEx1On, 0.0f);
-                if (mode == 2) h.e.set(E::kXyY, 100.0f);
-                if (mode == 3) h.e.set(E::kExcLevel, 0.0f);
+                h.e.set(E::kHiss, 0.0f);
+                if (x) { h.e.set(E::kEx1On, 0.0f); h.e.set(E::kEx2On, 1.0f); h.e.set(E::kHam2Mix, 100.0f); h.e.set(E::kHam2Thud, 80.0f); }
+                else { h.e.set(E::kHamMix, 100.0f); h.e.set(E::kHamThud, 80.0f); }
+                if (mode == 1) h.e.set(x ? E::kEx2On : E::kEx1On, 0.0f);
+                if (mode == 2) h.e.set(E::kXyY, x ? 0.0f : 100.0f);
+                if (mode == 3) h.e.set(x ? E::kEx2Level : E::kExcLevel, 0.0f);
                 std::vector<float> L, R;
                 h.run(L, R, 12000, { mpc::MidiEvent::noteOn(0, 48, 127, 0) });
                 float pk = 0; for (float v : L) pk = std::max(pk, std::fabs(v));
                 return pk;
             };
             const float on = run(0), valve = run(1), xy = run(2), lvl = run(3);
-            std::snprintf(b, sizeof b, "on %.3f, valve shut %.2g, XY Y 100 %.2g, level 0 %.2g", on, valve, xy, lvl);
-            check(on > 1e-3f && valve < 1e-6f && xy < 1e-6f && lvl < 1e-6f, "hammer: follows exciter 1's valve, XY Y and level", b);
+            std::snprintf(b, sizeof b, "on %.3f, valve shut %.2g, XY Y away %.2g, level 0 %.2g", on, valve, xy, lvl);
+            check(on > 1e-3f && valve < 1e-6f && xy < 1e-6f && lvl < 1e-6f, x ? "hammer 2: follows exciter 2's valve, XY Y and level" : "hammer: follows exciter 1's valve, XY Y and level", b);
+            }
         }
         // HARMONICS (v1.2): the FM reader after the loop. A pure ring (sine exciter), one card, no drift
         {
@@ -963,6 +969,32 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             std::snprintf(b, sizeof b, "peak on silence after a reset %.2g", tick);
             check(tick < 2e-3, "tube: no tick at the start", b);
         }
+        // EXCITER 2 = EXCITER 1 (v1.2, Eugene: all but EXT IN): the same HAMMER / FM settings on either one sound the same
+        {
+            auto run = [&](int x, int what) {
+                Host h; for (int i = 0; i < h.e.numParams(); ++i) h.e.set(i, h.e.param(i).def);
+                h.e.set(E::kHiss, 0.0f); h.e.set(E::kAnalog, 0.0f); h.e.set(x ? E::kEx1On : E::kEx2On, 0.0f); h.e.set(x ? E::kEx2On : E::kEx1On, 1.0f);
+                h.e.set(x ? E::kEx2Level : E::kExcLevel, 80.0f);
+                const int en[5] = { E::kEnvDelay, E::kEnvAttack, E::kEnvDecay, E::kEnvSustain, E::kEnvRelease }, en2[5] = { E::kEnv2Delay, E::kEnv2Attack, E::kEnv2Decay, E::kEnv2Sustain, E::kEnv2Release };
+                const float ev[5] = { 0.0f, 1.0f, 200.0f, 30.0f, 100.0f };
+                for (int i = 0; i < 5; ++i) h.e.set(x ? en2[i] : en[i], ev[i]);
+                h.e.set(x ? E::kEnv2Vel : E::kEnvVel, 50.0f);
+                for (int i = 0; i < excite::kFltParams; ++i) h.e.set(E::fp(x, i), h.e.get(E::fp(0, i)));
+                const float ham[6] = { 100.0f, 70.0f, 60.0f, 20.0f, 0.0f, 120.0f }, fm[10] = { 100.0f, 50.0f, 80.0f, 3.0f, 5.0f, 40.0f, 200.0f, 30.0f, 400.0f, 80.0f };
+                if (what == 0) for (int i = 0; i < 6; ++i) h.e.set((x ? E::kHam2Mix : E::kHamMix) + i, ham[i]);
+                else for (int i = 0; i < 10; ++i) h.e.set((x ? E::kFm2Mix : E::kFmMix) + i, fm[i]);
+                h.e.reset(); std::vector<float> L, R;
+                h.run(L, R, 24000, { mpc::MidiEvent::noteOn(0, 48, 100, 0), mpc::MidiEvent::noteOff(0, 48, 14400) }); return L;
+            };
+            double worst[2] = {}; float pk[2] = {};
+            for (int w = 0; w < 2; ++w)
+            {
+                const auto p = run(0, w), q = run(1, w);
+                for (size_t i = 0; i < p.size(); ++i) { worst[w] = std::max(worst[w], (double)std::fabs(p[i] - q[i])); pk[w] = std::max(pk[w], std::fabs(p[i])); }
+            }
+            std::snprintf(b, sizeof b, "difference: hammer %.2g (peak %.3f), FM %.2g (peak %.3f)", worst[0], pk[0], worst[1], pk[1]);
+            check(worst[0] < 1e-5 && worst[1] < 1e-5 && pk[0] > 0.01f && pk[1] > 0.01f, "exciter 2 = exciter 1: HAMMER, FM", b);
+        }
         // EXCITER 1 FM + ENVELOPE 1 > FM (v1.2): heard at once, no double strike, the FM stays / fades / is bypassed as set
         {
             auto run = [&](std::vector<std::pair<int, float>> set, int frames, int B = 128) {
@@ -997,7 +1029,7 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             check(flat > -6.0 && sus0 < flat - 8.0 && half < flat - 3.0 && half > none + 3.0, "fm: ENVELOPE 1 > FM shapes the ring", b);
             const auto z0 = run({ { E::kFmAmt, 0.0f } }, 48000), z1 = run({ { E::kHarm, 0.0f }, { E::kFmDepth, 0.0f } }, 48000); double wz = 0;
             for (size_t i = 0; i < z0.size(); ++i) wz = std::max(wz, (double)std::fabs(z0[i] - z1[i]));
-            const std::vector<std::pair<int, float>> m = { { E::kFmMix, 60.0f }, { E::kFmAtt, 200.0f }, { E::kFmSus, 40.0f }, { E::kFmRel, 300.0f }, { E::kSpill, 40.0f }, { E::kVoices, 1.0f }, { E::kMaster, 0.0f },
+            const std::vector<std::pair<int, float>> m = { { E::kFmMix, 60.0f }, { E::kFmAtt, 200.0f }, { E::kFmSus, 40.0f }, { E::kFmRel, 300.0f }, { E::kFm2Mix, 50.0f }, { E::kFm2Sus, 30.0f }, { E::kHam2Mix, 40.0f }, { E::kHam2Thud, 60.0f }, { E::kSpill, 40.0f }, { E::kVoices, 1.0f }, { E::kMaster, 0.0f },
                 { E::modSrc(0), (float)excite::kSrcLfo1 }, { E::modDst(0), (float)E::kFmMix }, { E::modDep(0), 70.0f }, { E::modSrc(1), (float)excite::kSrcVel }, { E::modDst(1), (float)E::kFmAmt }, { E::modDep(1), -50.0f } };
             const auto r0 = run(m, 48000); double wb = 0; float pk = 0; bool fin = true;
             for (int B : { 16, 512, 4096 }) { const auto x = run(m, 48000, B); for (size_t i = 0; i < x.size(); ++i) wb = std::max(wb, (double)std::fabs(x[i] - r0[i])); }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BBrigadier MPC skin: draft 3 (old grid, desktop flow)</title>
+<title>BBrigadier on the MPC: the screens</title>
 <style>
 @import url("https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700&display=swap");
 :root{--a:#f2b448;--b:#48d0dc;--g:#e48e44}
@@ -48,8 +48,8 @@ kbd{border:1px solid #b8ad9c;border-bottom-width:2px;border-radius:4px;padding:0
 </head>
 <body>
 <div class="wrap">
-<h1>BBrigadier on the MPC: draft 3, the old grid in the desktop's order</h1>
-<p class="lead">The old skin's 4 × 4 grid, widgets and sizes, re-ordered so the F-keys follow the desktop's signal flow.
+<h1>BBrigadier on the MPC: the screens</h1>
+<p class="lead">Drawn from the real skin files, at every parameter's default value. The F-keys follow the desktop's signal flow.
 Each row is one desktop box's first four controls and one Q-Link bank. Settings you reach less often are on the
 <b>MORE</b> sub-tab at the end of each F-key, with page buttons in its header. Press an F-key again for its next
 sub-tab, click a row to bring its bank under the knobs. Keys <kbd>1</kbd>–<kbd>6</kbd> are the F-keys,
@@ -69,15 +69,11 @@ sub-tab, click a row to bring its bank under the knobs. Keys <kbd>1</kbd>–<kbd
 </div>
 <div class="cols">
   <div class="card"><h2>The F-keys</h2><div id="map"></div></div>
-  <div class="card"><h2>What changed from the old skin</h2><ul>
-    <li>Tabs follow the desktop: EXCITE → RESON → OUTPUT → MOD → FX → MASTER, lane A / B as sub-tabs.</li>
-    <li>Each row = a desktop box's first four controls (its Q-Link bank). Tab titles and row order match the desktop.</li>
-    <li>Detail moved to one MORE sub-tab per F-key (and lane), with page buttons named like the desktop's box tabs.</li>
-    <li>Text at 22 px names / 24 px values, page buttons 48 px tall (SDK 1.2's floors). Lane letter dropped from the names: the header says the lane.</li>
-    <li>Same kind of control, same spot: rows run voice / envelope / filter / levels on EXCITE and OUTPUT; every effect's
-      Return is the last control of its row (Chorus, Delay, Cauldron, Reverb Amount); a MORE page starts with its on / off
-      switch; GRAIN, HAMMER and SAMPLE start with their Mix; all filter pages share one layout; BBD chip rows are the bottom row (chip, stages, comp, bleed).</li>
-    <li>23 tabs of the 32 allowed; 7 MORE tabs have pages (one page param each on the device).</li>
+  <div class="card"><h2>New in v1.2</h2><ul>
+    <li><b>RESON</b>, row 2: Stages, Spill, Harmonics, Harm Ratio. Stiffness and BBD Hiss are on RESON MORE; Brightness is off the panel.</li>
+    <li><b>RESON MORE</b> has pages like the other MORE tabs: TUBES (preamp, its EQ, power amp), CHIP LAB (the BBD chip, Spill, Harmonics, Stiffness, Hiss, Polarity).</li>
+    <li><b>EXCITE MORE</b>: pages FM 1 and FM 2 (mix row, envelope row, amount and delay), and Hammer 2 under Hammer:
+      exciter 2 now has everything exciter 1 has, except Ext In.</li>
   </ul></div>
   <div class="card"><h2>Not on screen</h2><div id="miss"></div></div>
 </div>

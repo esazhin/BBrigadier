@@ -687,16 +687,17 @@ def page_button_geometry(n):
 def header_pill(sprites, bw, nm, on):
     """one header pill: a MORE tab's page button, and the same pill for the F-key breadcrumbs of the other tabs"""
     h = HEADER_Y1 - HEADER_Y0
+    narrow = bw < 100                      # (8 pages: the lamp goes above the name, as on the segment buttons, so it stays readable)
     f = get_font(17, "sans_bold")
-    while f.size > 11 and ImageDraw.Draw(Image.new("RGBA", (8, 8))).textlength(nm, font=f) > bw - 30:
+    while f.size > 11 and ImageDraw.Draw(Image.new("RGBA", (8, 8))).textlength(nm, font=f) > bw - (10 if narrow else 30):
         f = get_font(f.size - 1, "sans_bold")
     im = Image.new("RGBA", (bw, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     d.rounded_rectangle([0, 4, bw - 1, h - 5], 6, fill=(124, 84, 38, 240) if on else (22, 16, 12, 225),
                         outline=(236, 190, 118, 255) if on else (120, 92, 58, 215), width=2)
     lamp = sprites["lamp_on" if on else "lamp_off"].resize((12, 12), Image.Resampling.LANCZOS)
-    im.alpha_composite(lamp, (8, h // 2 - 6))
-    draw_text_shadow(d, (24 + (bw - 28) // 2, h // 2), nm, f, (RGB_CREAM if on else RGB_MUTED) + (255,), anchor="mm")
+    im.alpha_composite(lamp, ((bw - 12) // 2, 7) if narrow else (8, h // 2 - 6))
+    draw_text_shadow(d, (bw // 2, h // 2 + 6) if narrow else (24 + (bw - 28) // 2, h // 2), nm, f, (RGB_CREAM if on else RGB_MUTED) + (255,), anchor="mm")
     return im
 
 
@@ -1335,7 +1336,7 @@ def build_old_pages():
 # THE PLAN (draft 3, Eugene 2026-12-15): tools/mpc_grid_mockup.py plan() - the old 4 x 4 grid in the desktop's order.
 # A MORE tab has pages: its slots show through IndexedEnabling on a lane / global page param (UI state only).
 # ---------------------------------------------------------------------------
-PAGE_PARAM = {"EXCITE": "Exc More Page", "OUTPUT": "Out More Page", "MOD": "Routing Page", "FX": "FX More Page"}
+PAGE_PARAM = {"EXCITE": "Exc More Page", "RESON": "Reson More Page", "OUTPUT": "Out More Page", "MOD": "Routing Page", "FX": "FX More Page"}
 TAB_PREFIX = {"EXCITE": "EXC ", "RESON": "RESON ", "OUTPUT": "OUTPUT ", "MOD": "MOD "}
 
 
@@ -2301,123 +2302,19 @@ def build_tui_and_qlinks(pages, params_by_name):
 # ---------------------------------------------------------------------------
 # Preview Compositor (renders realistic 1280x628 MPC screens for visual QA)
 # ---------------------------------------------------------------------------
-def render_previews(skins_dir, preview_dir, pages, params_by_name, show_qlinks=True):
+def render_previews(skins_dir, preview_dir, pages, params_by_name):
+    """every tab, every page of the MORE tabs, drawn from the files just written (mpc_screen.py)"""
+    import mpc_screen
     os.makedirs(preview_dir, exist_ok=True)
-    import mpc_grid_mockup as G
-    # Cache loaded film-strips and buttons
-    imgs = {}
-    def load_img(fn):
-        if fn not in imgs:
-            imgs[fn] = Image.open(os.path.join(skins_dir, fn)).convert("RGBA")
-        return imgs[fn]
-
-    f_name = get_font(17, "sans_bold")
-    f_val  = get_font(21, "sans_bold")
-    f_fval = get_font(18, "sans_bold")
-    f_seg  = get_font(15, "sans_bold")
-
-    # Select representative pages covering every page archetype + Lane A vs B contrast
-    wanted = {
-        "a_exc1", "b_exc1", "a_grain", "a_flt1", "a_reson", "a_out",
-        "a_lfo", "a_mtx1", "a_voice", "lanes", "chorus", "delay", "dly_mode",
-        "cauldron", "ca_harm", "master",
-    }
-
+    sk = mpc_screen.Skin(skins_dir, params_by_name.values())
     written = []
-    for page in pages:
-        pass
-        im = load_img(f"bg_{page.slug}.png").copy()
-        d = ImageDraw.Draw(im)
-
-        # Evaluate default parameter values so conditional visibility previews accurately!
-        def param_choice_idx(full_name):
-            p = params_by_name[full_name]
-            choices = p.get("choices") or []
-            if not choices:
-                return 0
-            return int(round(float(p.get("default", 0.0)) * (len(choices) - 1)))
-
-        for r in range(4):
-            for c in range(4):
-                slot = page.rows[r][c]
-                if slot.param_name is None:
-                    continue
-                full_name = resolve_param_name(page, slot.param_name)
-                p = params_by_name[full_name]
-                val_norm = float(p.get("default", 0.0))
-                disp = str(p.get("display", ""))
-                shown = G.fit(slot.label, mpc_font(NAME_H), {"f": 170, "b": 172, "r": 266}.get(slot.widget[0], 180),
-                              ImageDraw.Draw(im), page.tab_name)
-
-                # Respect visible_when in preview so we see blanking plates too!
-                if slot.visible_when is not None:
-                    v_raw, v_idx = slot.visible_when
-                    v_full = resolve_param_name(page, v_raw)
-                    if param_choice_idx(v_full) != v_idx:
-                        continue
-                    card_img = load_img("cond_card_radio.png" if slot.widget.startswith(("radio", "fader"))
-                                        else "cond_card_ball.png" if slot.widget == "ball_toggle" else "cond_card.png")
-                    im.alpha_composite(card_img, (SLOT_X[c], SLOT_Y[r]))
-                    d = ImageDraw.Draw(im)
-
-                sx, sy = SLOT_X[c], SLOT_Y[r]
-
-                if slot.widget in ("valve_uni", "valve_bi", "gauge_uni", "gauge_bi"):
-                    strip = load_img(f"{slot.widget}.png")
-                    fi = max(0, min(KNOB_FRAMES - 1, int(round(val_norm * (KNOB_FRAMES - 1)))))
-                    fr = strip.crop((0, fi * KNOB_SIZE, KNOB_SIZE, (fi + 1) * KNOB_SIZE))
-                    im.alpha_composite(fr, (sx + 12, sy + (SLOT_H - KNOB_SIZE) // 2))
-                    d = ImageDraw.Draw(im)
-                    mpc_text(d, (sx + 106, sy + 8, 180, 42), shown, NAME_H, fill=RGB_PARCHMENT + (255,))
-                    mpc_text(d, (sx + 112, sy + 53, 162, 42), disp, VALUE_H, "Bold", fill=RGB_CREAM + (255,))
-
-                elif slot.widget.startswith("fader_"):
-                    strip = load_img(f"{slot.widget}.png")
-                    fi = max(0, min(FADER_FRAMES - 1, int(round(val_norm * (FADER_FRAMES - 1)))))
-                    fr = strip.crop((0, fi * FADER_H, FADER_W, (fi + 1) * FADER_H))
-                    im.alpha_composite(fr, (sx + 14, sy + 56))
-                    d = ImageDraw.Draw(im)
-                    mpc_text(d, (sx + 14, sy + 6, 170, 46), shown, NAME_H, fill=RGB_PARCHMENT + (255,))
-                    mpc_text(d, (sx + 176, sy + 6, 100, 46), disp, FVALUE_H, "Bold", fill=RGB_CREAM + (255,), right=True)
-
-                elif slot.widget == "ball_toggle":
-                    is_on = val_norm >= 0.5
-                    btn = load_img("ball_on.png" if is_on else "ball_off.png")
-                    im.alpha_composite(btn, (sx + 192, sy + (SLOT_H - BALL_H) // 2))
-                    d = ImageDraw.Draw(im)
-                    mpc_text(d, (sx + 16, sy + 8, 172, 42), shown, NAME_H, fill=RGB_PARCHMENT + (255,))
-                    mpc_text(d, (sx + 22, sy + 53, 158, 42), disp, VALUE_H, "Bold", fill=RGB_CREAM + (255,))
-
-                elif slot.widget.startswith("radio"):
-                    n = int(slot.widget[5:])
-                    bw, xs = SEG_SPECS[n]
-                    active_i = param_choice_idx(full_name)
-                    captions = slot.seg_labels or list(p.get("choices") or [])
-                    mpc_text(d, (sx + 14, sy + 6, 266, 44), shown, NAME_H, fill=RGB_PARCHMENT + (255,))
-                    for ci, (cap, bx) in enumerate(zip(captions, xs)):
-                        slug = seg_cap_slug(cap)
-                        btn = load_img(f"seg{n}_{slug}_{'on' if ci == active_i else 'off'}.png")
-                        im.alpha_composite(btn, (sx + bx, sy + 54))
-                        d = ImageDraw.Draw(im)
-
-        if page.artwork == "master":
-            px, py, pw, ph = XY_PAD_BOX
-            puck = load_img("xy_puck.png")
-            im.alpha_composite(puck, (px + (pw - puck.width) // 2, py + (ph - puck.height) // 2))
-            d = ImageDraw.Draw(im)
-
-        if show_qlinks:
-            # Show Row 0 active Q-Link highlight rectangle (subtle authentic MPC red/amber outline)
-            rects = compute_qlink_rects(page)
-            if rects:
-                rx, ry, rw, rh = [int(v) for v in rects[0].split()]
-                d.rounded_rectangle([rx, ry, rx + rw, ry + rh], 10,
-                                    outline=(242, 180, 72, 175), width=2)
-
-        out_p = os.path.join(preview_dir, f"mpc_preview_{page.slug}.png")
-        im.convert("RGB").save(out_p, optimize=True)
-        written.append(out_p)
-
+    for ti, page in enumerate(pages):
+        n = len(page.page_names) if page.page_param else 1
+        for k in range(n):
+            state = {params_by_name[resolve_param_name(page, page.page_param)]["index"]: k / (n - 1)} if n > 1 else {}
+            out_p = os.path.join(preview_dir, f"mpc_preview_{page.slug}{f'_p{k}' if n > 1 else ''}.png")
+            sk.draw(ti, state, bank=0).convert("RGB").save(out_p)
+            written.append(out_p)
     return written
 
 

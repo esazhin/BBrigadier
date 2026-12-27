@@ -50,7 +50,7 @@ struct FltSet
     int model = 0;
 };
 
-// EXCITER 1 FM (v1.2) and ENVELOPE 1 > FM: mix / amt 0..1, punch = gain of the hit heard directly, times in ms
+// EXCITER 1 / 2 FM (v1.2) and ENVELOPE 1 / 2 > FM: mix / amt 0..1, punch = gain of the hit heard directly, times in ms
 struct FmSet { float mix = 0, punch = 1, dly = 0, att = 0.03f, dec = 300, sus = 1, rel = 8000, amt = 1, depth = 0.6f; int ratio = 1; bool hold() const { return rel >= 7999.0f; } };
 
 // the OUTPUT AMP envelope (v0.7): a VCA on the finished voice, after the resonator (the exciter envelopes only set how
@@ -69,7 +69,7 @@ inline float xyWeight(float v, int side)
     return v >= 0.5f ? 1.0f : (v <= 0.0f ? 0.0f : std::sin(kPi * v));
 }
 
-// HAMMER (2026-12-13, Eugene): exciter 1 as a struck hammer - a mass with a nonlinear tip (felt .. steel) that hits the
+// HAMMER (2026-12-13, Eugene; exciter 2 too since 2026-12-26): an exciter as a struck hammer - a mass with a nonlinear tip (felt .. steel) that hits the
 // resonator's loop and is pushed back by it (Hunt-Crossley-free power-law contact, the Chaigne / Bank piano hammer).
 // mix 0 = off (bit-identical); hard 0 felt .. 1 steel; mass 0 light .. 1 heavy (press); pos = strike position as a
 // fraction of the loop (1/8: the 8th harmonic missing); thud = a low body knock driven by the hammer force, thudHz its pitch
@@ -86,7 +86,7 @@ struct LaneSet
     ExcSet ex[2];
     GrainSet gr[2];
     SmpSet smp[2];                                           // EXCITER 1 / 2 SAMPLE
-    HamSet ham;                                          // EXCITER 1 / 2 GRAIN
+    HamSet ham[2];                                           // EXCITER 1 / 2 HAMMER
     AmpSet amp;
     FltSet flt[3];                                           // exciter 1, exciter 2, output
     bool hq = true;                                          // QUALITY: the filter models (desktop) or CLEAN everywhere
@@ -107,7 +107,7 @@ struct LaneSet
     float stiff = 0.0f, bright = 0.0f;   // BRIGHTNESS 0..1: in-loop treble give-back (a shelf against the BBD filters' loss)
                                          // STIFFNESS 0..1: in-loop allpass dispersion (piano-like stretched partials)
     float harm = 0.0f; int harmRatio = 1;  // HARMONICS 0..1 and its operator's ratio (index into kHarmRatios)
-    FmSet fm;
+    FmSet fm[2];                                             // EXCITER 1 / 2 FM (fm[0]'s envelope also moves HARMONICS)
     float spill = 0.0f, spillLvl = 1.0f;   // SPILL 0..1 (which body), SPILL LEVEL 0..1.5 (how much of it)
     float lfoRate = 4.5f, lfoPitch = 0, lfoFbCut = 0, envPitch = 0;
     int lfo2Shape = 1, lfoMode[2] = { 0, 0 };                // mode: 0 free (per card), 1 retrig (on each note), 2 sync
@@ -118,7 +118,7 @@ struct LaneSet
 };
 
 // ---- modulation: routings (source -> lane parameter, depth in that parameter's normalised range) ---------------------
-constexpr int kModSlots = 16, kMaxLaneParams = 256;   // (224 until the SAMPLE exciter; states store plain values)
+constexpr int kModSlots = 16, kMaxLaneParams = 320;   // (224 until the SAMPLE exciter, 256 until EXCITER 2 got HAMMER and FM; states store plain values)
 inline const char* const kModSrcNames[] = { "Off", "LFO 1", "LFO 2", "Env 1", "Env 2", "Velocity", "Key", "Mod Wheel", "Aftertouch", "Random" };
 constexpr int kNumModSrc = 10;
 enum ModSrc { kSrcOff, kSrcLfo1, kSrcLfo2, kSrcEnv1, kSrcEnv2, kSrcVel, kSrcKey, kSrcWheel, kSrcAt, kSrcRnd };

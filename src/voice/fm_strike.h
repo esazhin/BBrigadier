@@ -1,6 +1,6 @@
-// voice/fm_strike.h - EXCITER 1's FM source (tab FM): a two-operator FM tone that replaces the oscillator by FM MIX, as
-// SAMPLE does - before the exciter's envelope and filter, so ENVELOPE 1 > AMP shapes the hit. DEPTH and RATIO are its own
-// (the ring's are HARMONICS / HARM RATIO, voice/harmonics.h); ENVELOPE 1 > FM moves both. (Eugene 2026-12-24)
+// voice/fm_strike.h - an exciter's FM source (tab FM; one per exciter): a two-operator FM tone that replaces the oscillator by FM MIX, as
+// SAMPLE does - before the exciter's envelope and filter, so its envelope's AMP page shapes the hit. DEPTH and RATIO are its own
+// (the ring's are HARMONICS / HARM RATIO, voice/harmonics.h); its envelope's FM page moves the depth (ENVELOPE 1's the ring's too). (Eugene 2026-12-24)
 //  * The carrier is the resonator's note. As the index moves, a plain FM tone's share of the note passes zero and flips:
 //    the ring it had built was cancelled and built again, heard as a DOUBLE STRIKE (-40 dB, 70 ms in). So the note's own
 //    share c(index) is topped up to a steady level that only falls gently with the depth.

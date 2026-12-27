@@ -49,10 +49,15 @@ inline void ExciteBBD::fillLane(excite::LaneSet& s, const float* p)
     s.stages = stagesOf(gi(kStages)); s.bbdChip = gi(kBbdChip); s.bbdComp = g(kBbdComp) * 0.01f; s.bbdBleed = g(kBbdBleed) * 0.01f;
     s.stiff = g(kStiff) * 0.01f; s.bright = g(kBright) * 0.01f; s.harm = g(kHarm) * 0.01f; s.harmRatio = gi(kHarmRatio);
     s.spill = g(kSpill) * 0.01f; s.spillLvl = g(kSpillLvl) * 0.01f;
-    s.fm.mix = g(kFmMix) * 0.01f; s.fm.punch = g(kFmPunch) * 0.03f; s.fm.depth = g(kFmDepth) * 0.01f; s.fm.ratio = gi(kFmRatio); s.fm.dly = g(kFmDly); s.fm.att = g(kFmAtt); s.fm.dec = g(kFmDec);
-    s.fm.sus = g(kFmSus) * 0.01f; s.fm.rel = g(kFmRel); s.fm.amt = g(kFmAmt) * 0.01f;
-    s.ham.mix = g(kHamMix) * 0.01f; s.ham.hard = g(kHamHard) * 0.01f; s.ham.mass = g(kHamMass) * 0.01f;
-    s.ham.pos = g(kHamPos) * 0.01f; s.ham.thud = g(kHamThud) * 0.01f; s.ham.thudHz = g(kHamThudHz);
+    for (int x = 0; x < 2; ++x)
+    {   // FM and HAMMER: exciter 2's in exciter 1's order
+        const int o = x * (kFm2Mix - kFmMix), h = x * (kHam2Mix - kHamMix);
+        excite::FmSet& f = s.fm[x]; excite::HamSet& m = s.ham[x];
+        f.mix = g(kFmMix + o) * 0.01f; f.punch = g(kFmPunch + o) * 0.03f; f.depth = g(kFmDepth + o) * 0.01f; f.ratio = gi(kFmRatio + o);
+        f.dly = g(kFmDly + o); f.att = g(kFmAtt + o); f.dec = g(kFmDec + o); f.sus = g(kFmSus + o) * 0.01f; f.rel = g(kFmRel + o); f.amt = g(kFmAmt + o) * 0.01f;
+        m.mix = g(kHamMix + h) * 0.01f; m.hard = g(kHamHard + h) * 0.01f; m.mass = g(kHamMass + h) * 0.01f;
+        m.pos = g(kHamPos + h) * 0.01f; m.thud = g(kHamThud + h) * 0.01f; m.thudHz = g(kHamThudHz + h);
+    }
     for (int x = 0; x < 2; ++x)
     {   // SAMPLE exciter: the file by its index in the bank (none: off)
         const int o = x * (kSmp2Mix - kSmpMix);

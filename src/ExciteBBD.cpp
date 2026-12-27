@@ -96,9 +96,12 @@ public:
         kSpill, kSpillLvl,                                             // (v1.2) RESONATOR SPILL: a second body behind the loop (voice/spill.h)
         kFmMix, kFmPunch, kFmDepth, kFmRatio,                                              // (v1.2) EXCITER 1 FM: a two-operator source (voice/fm_strike.h)
         kFmDly, kFmAtt, kFmDec, kFmSus, kFmRel, kFmAmt,                // (v1.2) ENVELOPE 1 > FM: moves HARMONICS and FM DEPTH
+        kHam2Mix, kHam2Hard, kHam2Mass, kHam2Pos, kHam2Thud, kHam2ThudHz,   // (v1.2) EXCITER 2 = exciter 1 (Eugene 2026-12-26: all but EXT IN):
+        kFm2Mix, kFm2Punch, kFm2Depth, kFm2Ratio,                      // HAMMER, FM and ENVELOPE 2 > FM, in exciter 1's order
+        kFm2Dly, kFm2Att, kFm2Dec, kFm2Sus, kFm2Rel, kFm2Amt,
         // (v1.2) MPC skin PAGES: which page a MORE tab shows on the MPC screen (the skin reads them through
         // IndexedEnabling). UI state only: not automatable, hidden from hosts, never read by the sound (isPageParam)
-        kPgExc, kPgOut, kPgMod,
+        kPgExc, kPgOut, kPgMod, kPgRes,
         kLaneParams
     };
     // filter x (0 exciter 1, 1 exciter 2, 2 output): its parameter i (excite::FltParam), and its MODEL

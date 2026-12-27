@@ -8,15 +8,14 @@ SDK 1.2's design rules), re-ordered to follow the desktop flow.
   * Detail lives on a MORE sub-tab at the end of each F-key. A MORE tab may have several pages, switched by buttons
     in its header (one page param per such tab on the device); the Q-Links follow its first page.
 
-Writes tools/build/grid_mockup/ (index.html + composited screens), drawn with make_mpc_skin.py's own art.
+The plan is here; make_mpc_skin.py builds the skin from it. Run as a script, this file writes the clickable mockup
+tools/build/grid_mockup/ (index.html + screens), drawn from the finished skin itself (mpc_screen.py):
 
-  python3 tools/mpc_grid_mockup.py
+  python3 tools/make_mpc_skin.py && python3 tools/mpc_grid_mockup.py [skin folder]
 """
 import json
 import os
 import sys
-
-from PIL import Image, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -40,7 +39,7 @@ def exc_main(x):
 
 
 RESON = [["Res Tune", "Res Fine", "Feedback", "Fb Track"],
-         ["BBD Stages", "Stiffness", "Brightness", "BBD Hiss"],
+         ["BBD Stages", "Spill", "Harmonics", "Harm Ratio"],             # v1.2 (Eugene: Stiffness is a nuance > MORE; Brightness off the panel)
          ["Pre Drive", "Amp Drive", "Presence", "Sag"],
          ["Fb Cut", "Drive", "Input Cut", "Rel Damp"]]
 OUTPUT = [["Voices", "Analog", "Detune", "Glide"],                  # rows as EXCITE: voice, envelope, filter, levels
@@ -62,6 +61,12 @@ def flt_more(x):
             [f"Vel>Flt {x}", f"F Delay {x}", E, E], [E, E, E, E]]
 
 
+def fm_more(x):
+    return [[f"{x} Mix", f"{x} Punch", f"{x} Depth", f"{x} Ratio"],
+            [f"{x} Attack", f"{x} Decay", f"{x} Sustain", f"{x} Release"],
+            [f"{x} Amount", f"{x} Delay", E, E], [E, E, E, E]]
+
+
 EXC_MORE = [
     ("OSC", [["Exciter 1", "Noise Rate", "Velocity", "Delay"], ["Warp", "Sync", "Fold", E],
              ["Exciter 2", "Noise Rate 2", "Velocity 2", "Delay 2"], ["Warp 2", "Sync 2", "Fold 2", E]]),
@@ -69,12 +74,20 @@ EXC_MORE = [
     ("FILTER 2", flt_more("2")),
     ("GRAIN", [["Grain Mix", "Grain Size", "Grain Density", "Grain Freeze"], ["Grain Spread", "Grain Pitch", E, E],
                ["Grain 2 Mix", "Grain 2 Size", "Grain 2 Density", "Grain 2 Freeze"], ["Grain 2 Spread", "Grain 2 Pitch", E, E]]),
-    ("HAMMER", [["Hammer", "Hardness", "Mass", "Strike Pos"], ["Thud", "Thud Pitch", E, E], [E, E, E, E], [E, E, E, E]]),
+    ("HAMMER", [["Hammer", "Hardness", "Mass", "Strike Pos"], ["Thud", "Thud Pitch", E, E],
+                ["Hammer 2", "Hardness 2", "Mass 2", "Strike Pos 2"], ["Thud 2", "Thud Pitch 2", E, E]]),   # (v1.2: exciter 2 = exciter 1, Eugene)
     ("SAMPLE", [["Sample Mix", "Sample File", "Sample Start", "Sample Length"], ["Sample Key", "Sample Tune", E, E],
                 ["Sample 2 Mix", "Sample 2 File", "Sample 2 Start", "Sample 2 Length"], ["Sample 2 Key", "Sample 2 Tune", E, E]]),
+    ("FM 1", fm_more("FM")),                                                                                   # one page per exciter, as the filters
+    ("FM 2", fm_more("FM 2")),
 ]
-RESON_MORE = [("LOOP", [["Polarity", "Pre Tube", "Amp Tube", E], ["Bass", "Mid", "Treble", E],
-                        [E, E, E, E], ["BBD Chip", "BBD Stages", "Compander", "Clock Bleed"]])]
+# pages as every MORE tab (Eugene 2026-12-26: on one page Stiffness beside Amp Tube read as the tube's); a row = one thing
+RESON_MORE = [
+    ("TUBES", [["Pre Tube", "Pre Drive", E, E], [("Bass", "Pre Bass"), ("Mid", "Pre Mid"), ("Treble", "Pre Treble"), E],
+               ["Amp Tube", "Amp Drive", "Presence", "Sag"], [E, E, E, E]]),
+    ("CHIP LAB", [["BBD Chip", "BBD Stages", "Compander", "Clock Bleed"], ["Spill", "Spill Level", "Harmonics", "Harm Ratio"],
+                  ["Stiffness", "BBD Hiss", "Polarity", E], [E, E, E, E]]),   # (one page with BBD, Eugene: 11 params, lined up)
+]
 OUT_MORE = [
     ("FILTER", flt_more("Out")),
     ("VOICE", [["Unison", "Uni Detune", "Uni Width", "Spread"],    # Unison first: the biggest change (Eugene)
@@ -116,11 +129,11 @@ def plan():
             T.append(("EXCITE", f"{lane}{x}", lane, f"EXCITER {x}", "EXCITER · ENVELOPE · FILTER · BLENDER",
                       [("", exc_main(x))], None))
     for lane in "AB":
-        T.append(("EXCITE", f"{lane} MORE", lane, "EXCITERS: MORE", "OSC · FILTERS · GRAIN · HAMMER · SAMPLE", EXC_MORE, None))
+        T.append(("EXCITE", f"{lane} MORE", lane, "EXCITERS: MORE", "SOURCES · FILTERS · FM", EXC_MORE, None))
     for lane in "AB":
-        T.append(("RESON", lane, lane, "BBD RESONATOR", "BBD LOOP · CHIP · TUBE · FEEDBACK", [("", RESON)], "reson"))
+        T.append(("RESON", lane, lane, "BBD RESONATOR", "BBD LOOP · CHIP LAB · TUBE · FEEDBACK", [("", RESON)], "reson"))
     for lane in "AB":
-        T.append(("RESON", f"{lane} MORE", lane, "RESONATOR: MORE", "POLARITY · TUBES · EQ · BBD CHIP", RESON_MORE, None))
+        T.append(("RESON", f"{lane} MORE", lane, "RESONATOR: MORE", "TUBES & EQ · CHIP LAB", RESON_MORE, None))
     for lane in "AB":
         T.append(("OUTPUT", lane, lane, "LANE OUTPUT", "VOICES · AMP · OUT FILTER · MIX", [("", OUTPUT)], "out"))
     for lane in "AB":
@@ -144,7 +157,13 @@ NEW_W = {"Stiffness": "valve_uni", "Brightness": "valve_uni", "Hammer": "fader_a
          "Mass": "gauge_uni", "Strike Pos": "valve_uni", "Thud": "valve_uni", "Thud Pitch": "gauge_uni",
          "Model 1": "gauge_uni", "Model 2": "gauge_uni", "Model Out": "gauge_uni", "Quality": "radio2",
          "Velocity": "valve_uni", "Velocity 2": "valve_uni"}
+NEW_W.update({"Spill": "valve_uni", "Spill Level": "valve_uni", "Harmonics": "valve_uni", "Harm Ratio": "gauge_uni"})
 for x in ("", " 2"):
+    NEW_W.update({f"Hammer{x}": "fader_amber", f"Hardness{x}": "gauge_uni", f"Mass{x}": "gauge_uni", f"Strike Pos{x}": "valve_uni",
+                  f"Thud{x}": "valve_uni", f"Thud Pitch{x}": "gauge_uni"})
+    NEW_W.update({f"FM{x} Mix": "fader_amber", f"FM{x} Punch": "valve_uni", f"FM{x} Depth": "valve_uni", f"FM{x} Ratio": "gauge_uni"})
+    NEW_W.update({f"FM{x} {k}": "fader_amber" for k in ("Attack", "Decay", "Sustain", "Release")})   # (as the other envelopes)
+    NEW_W.update({f"FM{x} Amount": "valve_uni", f"FM{x} Delay": "gauge_uni"})
     NEW_W.update({f"Sample{x} Mix": "fader_amber", f"Sample{x} File": "gauge_uni", f"Sample{x} Start": "valve_uni",
                   f"Sample{x} Length": "gauge_uni", f"Sample{x} Key": "valve_uni", f"Sample{x} Tune": "gauge_bi"})
 
@@ -232,133 +251,49 @@ def resolve(by_name):
 
 
 def main():
+    """the clickable mockup, drawn from the real skin (skins/, or the folder given): run make_mpc_skin.py first"""
+    import mpc_screen
+    skins = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "skins")
     pj = json.load(open(os.path.join(ROOT, "build", "params.json")))["params"]
     by_name = {p["name"]: p for p in pj}
-    sprites = m.load_desktop_sprites()
+    sk = mpc_screen.Skin(skins, pj)
+    specs = m.build_all_pages(by_name)
     os.makedirs(os.path.join(OUT, "s"), exist_ok=True)
-    assets = os.path.join(ROOT, "tools", "build", "grid_mockup_assets")
-    os.makedirs(assets, exist_ok=True)
-
-    tabs, pages_all = resolve(by_name)
-
-    # assets: strips, balls, segment buttons (with this plan's captions)
-    print("rendering widget art ...")
-    for nm, spr, kind, bi in (("valve_uni", "valve_red", "valve", False), ("valve_bi", "valve_red", "valve", True),
-                              ("gauge_uni", "gauge_brass", "gauge", False), ("gauge_bi", "gauge_brass", "gauge", True)):
-        if not os.path.exists(os.path.join(assets, nm + ".png")):
-            m.make_knob_strip(os.path.join(assets, nm + ".png"), sprites[spr], kind, bipolar=bi)
-    for st in ("amber", "heat", "color"):
-        if not os.path.exists(os.path.join(assets, f"fader_{st}.png")):
-            m.make_fader_strip(os.path.join(assets, f"fader_{st}.png"), style=st)
-    m.make_ball_toggle_images(assets, sprites)
-    pbn = {pg_full: by_name[pg_full] for pg_full in by_name}
-    for pg in pages_all:   # make_segment_buttons resolves names through resolve_param_name(page, ...)
-        pass
-    m.make_segment_buttons(assets, sprites, sprites["copper_panel_tile"], pages_all, pbn)
-    m.make_xy_puck_png(os.path.join(assets, "xy_puck.png"))
-
-    imgs = {}
-    def img(fn):
-        if fn not in imgs:
-            imgs[fn] = Image.open(os.path.join(assets, fn)).convert("RGBA")
-        return imgs[fn]
-
-    f_name = m.get_font(22, "sans_bold")
-    f_val = m.get_font(24, "sans_bold")
-    f_btn = m.get_font(15, "sans_bold")
     data = {"fns": FNS, "tabs": []}
-    for ti, (fn, sub, lane, title, subtitle, pages, art) in enumerate(tabs):
-        data["tabs"].append({"fn": FNS.index(fn), "sub": sub, "lane": lane, "title": title, "pages": []})
-    for pg in pages_all:
-        main_tabs = [p for p in pages_all if p.fn_idx == pg.fn_idx and p.page_index == 0]
-        bgp = os.path.join(assets, f"bg_{pg.slug}.png")
-        multi = len(pg.page_names) > 1
-        m.render_page_background(bgp, pg, [] if multi else main_tabs, sprites)
-        im = Image.open(bgp).convert("RGBA")
-        d = ImageDraw.Draw(im)
-        hot = []
-        if multi:   # page buttons in the header: 48 px tall touch areas (SDK 1.2 floor)
-            n = len(pg.page_names)
-            bw = min(118, (m.SLOT_X[3] + m.SLOT_W - 10 - 516) // n - 6)
-            x = m.SLOT_X[3] + m.SLOT_W - 10 - n * (bw + 6) + 6
-            for k, name in enumerate(pg.page_names):
-                on = k == pg.page_index
-                y0, y1 = m.HEADER_Y0 + 4, m.HEADER_Y1 - 4
-                d.rounded_rectangle([x, y0, x + bw, y1], 6, fill=(124, 84, 38, 235) if on else (22, 16, 12, 215),
-                                    outline=(236, 190, 118, 255) if on else (120, 92, 58, 210), width=2)
-                lamp = sprites["lamp_on" if on else "lamp_off"].resize((12, 12))
-                im.alpha_composite(lamp, (x + 8, (y0 + y1) // 2 - 6))
-                d = ImageDraw.Draw(im)
-                m.draw_text_shadow(d, (x + 24 + (bw - 28) // 2, (y0 + y1) // 2), name, f_btn,
-                                   (m.RGB_CREAM if on else m.RGB_MUTED) + (255,), anchor="mm")
-                hot.append({"k": "page", "p": k, "r": [x, m.HEADER_Y0, bw, m.HEADER_Y1 - m.HEADER_Y0]})
-                x += bw + 6
-        cells = []
-        for r in range(4):
-            for c in range(4):
-                s = pg.rows[r][c]
-                if s.param_name is None:
-                    continue
-                p = by_name[s.full]
-                vn = float(p.get("default", 0.0))
-                disp = str(p.get("display", ""))
-                sx, sy = m.SLOT_X[c], m.SLOT_Y[r]
-                w = s.widget
-                room = {"f": 262 - d.textlength(disp, font=f_val) - 12, "b": 172}.get(w[0], 176 if not w.startswith("radio") else 262)
-                name = fit(s.label, f_name, room, d, pg.slug)
-                if w in ("valve_uni", "valve_bi", "gauge_uni", "gauge_bi"):
-                    fi_ = max(0, min(m.KNOB_FRAMES - 1, round(vn * (m.KNOB_FRAMES - 1))))
-                    im.alpha_composite(img(w + ".png").crop((0, fi_ * m.KNOB_SIZE, m.KNOB_SIZE, (fi_ + 1) * m.KNOB_SIZE)),
-                                       (sx + 12, sy + (m.SLOT_H - m.KNOB_SIZE) // 2))
-                    d = ImageDraw.Draw(im)
-                    d.text((sx + 106, sy + 16), name, font=f_name, fill=m.RGB_PARCHMENT)
-                    d.text((sx + 114, sy + 58), disp[:12], font=f_val, fill=m.RGB_CREAM)
-                elif w.startswith("fader_"):
-                    fi_ = max(0, min(m.FADER_FRAMES - 1, round(vn * (m.FADER_FRAMES - 1))))
-                    im.alpha_composite(img(w + ".png").crop((0, fi_ * m.FADER_H, m.FADER_W, (fi_ + 1) * m.FADER_H)), (sx + 14, sy + 56))
-                    d = ImageDraw.Draw(im)
-                    d.text((sx + 14, sy + 14), name, font=f_name, fill=m.RGB_PARCHMENT)
-                    d.text((sx + 276, sy + 14), disp, font=f_val, fill=m.RGB_CREAM, anchor="ra")
-                elif w == "ball_toggle":
-                    im.alpha_composite(img("ball_on.png" if vn >= 0.5 else "ball_off.png"), (sx + 192, sy + (m.SLOT_H - m.BALL_H) // 2))
-                    d = ImageDraw.Draw(im)
-                    d.text((sx + 16, sy + 16), name, font=f_name, fill=m.RGB_PARCHMENT)
-                    d.text((sx + 24, sy + 58), disp, font=f_val, fill=m.RGB_CREAM)
-                elif w.startswith("radio"):
-                    n = int(w[5:])
-                    bw_, xs = m.SEG_SPECS[n]
-                    ch = p.get("choices") or []
-                    act = round(vn * (len(ch) - 1)) if ch else 0
-                    caps = s.seg_labels or ch
-                    d.text((sx + 14, sy + 12), name, font=f_name, fill=m.RGB_PARCHMENT)
-                    for ci, (cap, bx) in enumerate(zip(caps, xs)):
-                        fnp = f"seg{n}_{m.seg_cap_slug(cap)}_{'on' if ci == act else 'off'}.png"
-                        if os.path.exists(os.path.join(assets, fnp)):
-                            im.alpha_composite(img(fnp), (sx + bx, sy + 54))
-                    d = ImageDraw.Draw(im)
-                cells.append({"r": [sx, sy, m.SLOT_W, m.SLOT_H], "row": r, "n": name, "v": disp, "id": p["index"]})
-        if pg.artwork == "master":
-            px, py, pw, ph = m.XY_PAD_BOX
-            puck = img("xy_puck.png")
-            im.alpha_composite(puck, (px + (pw - puck.width) // 2, py + (ph - puck.height) // 2))
-        fn_ = f"s/{pg.slug}.jpg"
-        im.convert("RGB").save(os.path.join(OUT, fn_), quality=86)
-        banks = [[(pg.rows[r][c].label if pg.rows[r][c].param_name else None) for c in range(4)] for r in range(4)]
-        data["tabs"][pg.tab_index]["pages"].append({"name": pg.page_names[pg.page_index], "img": fn_, "cells": cells,
-                                                    "hot": hot, "banks": banks})
-    placed = {c["id"] for t in data["tabs"] for p in t["pages"] for c in p["cells"]}
+    n_pages = 0
+    for ti, (t, spec) in enumerate(zip(sk.tabs, specs)):
+        assert t["tabName"] == spec.tab_name, f"the skin's tab {ti} is {t['tabName']}, the plan's {spec.tab_name}: run make_mpc_skin.py"
+        qm = next(q["Q-Links"] for q in sk.qlinks["Screen Mode Q-Links"]["map"]
+                  if (q["Tab"], q["SubTab"]) == (t["fnKeyIndex"] + 1, t["fnKeySubIndex"] + 1))
+        shown0 = {i: n for i, n, _ in sk.controls(ti)}
+        banks = [[(shown0.get(qm[f"Q-Link {13 + c - 4 * r}"]) if qm[f"Q-Link {13 + c - 4 * r}"] >= 0 else None) for c in range(4)] for r in range(4)]
+        tab = {"fn": t["fnKeyIndex"], "sub": t["tabName"], "lane": spec.lane, "title": spec.title, "pages": []}
+        pp = by_name[m.resolve_param_name(spec, spec.page_param)]["index"] if spec.page_param else None
+        bw, xs = m.page_button_geometry(len(spec.page_names))
+        hot = [{"k": "page", "p": k, "r": [x, m.HEADER_Y0, bw, m.HEADER_Y1 - m.HEADER_Y0]} for k, x in enumerate(xs)] if pp is not None else []
+        for k, nm in enumerate(spec.page_names if pp is not None else [""]):
+            state = {pp: k / (len(spec.page_names) - 1)} if pp is not None else {}
+            fn_ = f"s/t{ti}_p{k}.jpg"
+            sk.draw(ti, state).convert("RGB").save(os.path.join(OUT, fn_), quality=88)
+            cells = [{"r": r, "row": m.SLOT_Y.index(r[1]), "n": n, "v": sk.value(i, state), "id": i} for i, n, r in sk.controls(ti, state)]
+            tab["pages"].append({"name": nm, "img": fn_, "cells": cells, "hot": hot, "banks": banks})
+            n_pages += 1
+        data["tabs"].append(tab)
+    # every parameter some layer of some tab holds (a hidden half of a shared slot, as Delay Div / Time, counts)
+    placed = {by_name[sl.full]["index"] for sp in specs for lay in sp.layers for row in lay for sl in row if sl.param_name is not None}
+    placed |= {by_name["XY X"]["index"], by_name["XY Y"]["index"]}
     miss = [p["name"] for p in pj if p["index"] not in placed]
     lane_miss = sorted({n[2:] for n in miss if n[:2] in ("A ", "B ")})
     glob_miss = [n for n in miss if n[:2] not in ("A ", "B ")]
     data["miss"] = (f"<p>Per lane: {', '.join(lane_miss) or 'none'}.</p><p>Global: {', '.join(glob_miss) or 'none'}.</p>"
                     "<p>Ext In: an MPC instrument gets no audio input. Blend / Amp Env / Amp Velocity: hidden on the desktop too. "
-                    "Grain Position / Scan: automation only (Eugene). Skin: desktop only. Mod 9-16 depth: on ROUTINGS only.</p>")
+                    "Brightness: off the panel (Eugene). Grain Position / Scan: automation only (Eugene). Skin: desktop only. "
+                    "The page params, CPU Notice / Load and Dice are the screen's own (page buttons, load tube, DICE pills).</p>")
     tpl = open(os.path.join(HERE, "mpc_grid_mockup.html"), encoding="utf-8").read()
     with open(os.path.join(OUT, "index.html"), "w", encoding="utf-8") as f:
         f.write(tpl.replace("/*DATA*/null", json.dumps(data)))
-    n_pages = sum(len(t["pages"]) for t in data["tabs"])
-    print(f"wrote {OUT}: {len(data['tabs'])} tabs, {n_pages} screens")
-    print(f"placed {len(placed)} of {len(pj)} params; not placed: {miss}")
+    print(f"wrote {OUT}: {len(data['tabs'])} tabs, {n_pages} screens, drawn from {skins}")
+    print(f"not on screen: {miss}")
 
 
 if __name__ == "__main__":

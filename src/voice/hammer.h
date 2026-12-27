@@ -15,7 +15,7 @@ namespace excite {
 class Hammer
 {
 public:
-    void prepare(double sr) { sr_ = sr; std::fill(std::begin(ring_), std::end(ring_), 0.0f); w_ = 0; }
+    void prepare(double sr, uint32_t seed = 0x6D2B79F5u) { sr_ = sr; rng_ = seed; std::fill(std::begin(ring_), std::end(ring_), 0.0f); w_ = 0; }
     void start(const HamSet& h, int vel)
     {
         const double tcH = 0.003 * std::pow(0.08 / 3.0, (double)h.hard) * sr_;          // samples, unit mass

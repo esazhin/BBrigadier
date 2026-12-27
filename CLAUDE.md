@@ -536,9 +536,8 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   clicks at 1.41) and lower ceilings (11 kHz, 0.32 fs: they folded at -40 dB); the first five as tuned by ear.
   Measure levels with MASTER at -18: its soft clip moved the note by 1 dB. Costs ~0.2 % of a desktop core per voice.
   BRIGHTNESS left the panel the same day (Eugene: "just not needed"): it only gives back what the loop loses, so held
-  notes and everything below C4 hardly change. Still a param (10 factory presets use it); DICE sets it to 0. Take it off
-  the MPC grid too (tools/mpc_grid_mockup.py, RESONATOR row).
-  MPC skin not regenerated yet (Q-Link / skin indices shift: do it before any MPC build).
+  notes and everything below C4 hardly change. Still a param (10 factory presets use it); DICE sets it to 0. Off the
+  MPC grid too (2026-12-26).
 - SPILL (v1.2; REBUILT 2026-12-25, his design round by round, by ear): voice/spill.h = a second body BEHIND the loop, added to the full
   voice: ringing combs + 4 tones that follow the voice's level. SPILL walks odd harmonics (3 5 7 9) > bell > gong > bar (his: "only
   odd metallic comb stuff", no octaves, "enriching ... not thin it out", no slide, an even knob); SPILL LEVEL = how much, 0..150 %,
@@ -564,3 +563,17 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   New RESONATOR tab LAB = Stiffness, Spill, Spill Level, Harmonics, Harm Ratio (Eugene: "chip lab"). A new page of a box must
   also be added to the section list in editor_bind.h (resPage(3)), or its tab shows an empty hole.
   Next ideas (Korg opsix manual): Ring / Filter FM modes for the operator, velocity > ratio in whole steps.
+- EXCITER 2 = EXCITER 1 (v1.2, 2026-12-26, Eugene: "same capabilities except the Ext in"): lane params kHam2Mix.. / kFm2Mix.. / kFm2Dly..
+  ("ham2mix".., "fm2mix".., names "Hammer 2", "FM 2 Mix"), in exciter 1's order (panel.h reads them by offset: keep the two blocks
+  alike). LaneSet::ham[2], fm[2]. HARMONICS still follows ENVELOPE 1 > FM only; its operator waits for BOTH exciters' FM strikes.
+  All 40 presets bit-identical; `regress` compares the two exciters. kMaxLaneParams 256 -> 320. A failed build leaves the OLD binaries
+  in tools/build: check build_tools.sh's exit code.
+- MPC SKIN v1.2 (2026-12-26): RESON row 2 = Stages, Spill, Harmonics, Harm Ratio;
+  RESON MORE = pages TUBES / CHIP LAB (chip row first, Spill & Harmonics, Stiffness / Hiss / Polarity: one page, Eugene) (lane param kPgRes "pgres"; Eugene: EVERY MORE tab opens pages, and one row holds one thing:
+  on a single page Stiffness beside Amp Tube read as the tube's). Order by signal path and impact, rarely touched controls never at Q1-1;
+  "not overhaul everything": small moves; EXC MORE pages FM 1 / FM 2, Hammer 2. More than 7 page buttons: the lamp goes above the name.
+  THE MOCKUP IS THE SKIN (Eugene: "the actual UI went a bit forward"): tools/mpc_screen.py draws from TUI.json + images; the mockup and
+  the previews use it. Order: build.py (params.json) -> make_mpc_skin.py -> mpc_grid_mockup.py -> build.py. Not yet seen on the device.
+- PRESETS 49 FM Chord Monster, 50 Reese Bass (his, from Bitwig). 49: his file has MASTER 0 and clips; here both Level Outs are 8 dB lower
+  (peak 2.05 -> 1.09 hard two-handed, tone within 0.3 dB). Tests load a preset by its display name or .mdpreset, NEVER a .preset path
+  (findProgram falls back to Init Pluck without a word).
