@@ -195,6 +195,7 @@ public:
     static int sampleIndexOf(const std::string& name, float current);
     void beginStateLoad() { stateVer_ = 0; }
     void endStateLoad();
+    void convertAmpSwitch();                                 // (also from loadExtraState: the MPC needs it)
 
     // ---- audio ----------------------------------------------------------------------------------------------------
     void process(mpc::ProcessContext& ctx) override;

@@ -158,10 +158,31 @@ int main(int argc, char** argv)
     int diff = 0;
     for (uint32_t i = 0; i < np; ++i) { double v = 0; qp->get_value(q, ids[i], &v); if (std::fabs(v - before[i]) > 1e-6) ++diff; }
     std::printf("state: %zu bytes, load %s, %d params differ after the round trip\n", buf.d.size(), loaded ? "ok" : "FAILED", diff);
+    // a preset picked by the host: its number shows only once its sound is loaded; a save in between loads it first; a
+    // state loaded in between wins (GitHub issue 6)
+    int presetFails = 0;
+    {
+        auto pick = [&](double n) {
+            Events e; clap_event_param_value_t pv{}; pv.header.size = sizeof pv; pv.header.space_id = CLAP_CORE_EVENT_SPACE_ID; pv.header.type = CLAP_EVENT_PARAM_VALUE;
+            pv.param_id = (clap_id)presetId; pv.note_id = -1; pv.port_index = -1; pv.channel = -1; pv.key = -1; pv.value = n; add(e, pv);
+            clap_input_events_t in{ &e, evSize, evGet }; qp->flush(q, &in, nullptr);
+        };
+        auto all = [&] { std::vector<double> v(np); for (uint32_t i = 0; i < np; ++i) qp->get_value(q, ids[i], &v[i]); return v; };
+        const int now = std::atoi(argv[2]), other = now == 5 ? 6 : 5;
+        const std::vector<double> v0 = all();
+        pick(other); presetFails += all() != v0;                              // waiting: number and sound both the old ones
+        Buf mid; clap_ostream_t ms{ &mid, os.write }; qs->save(q, &ms);
+        const std::vector<double> v1 = all(); double num = -1; qp->get_value(q, (clap_id)presetId, &num);
+        presetFails += (int)num != other || v1 == v0 || mid.d.empty() || mid.d.back() != (uint8_t)other;
+        Buf ref; clap_ostream_t rs{ &ref, os.write }; q->on_main_thread(q); qs->save(q, &rs); presetFails += ref.d != mid.d;
+        pick(now); buf.pos = 0; clap_istream_t again{ &buf, is.read }; qs->load(q, &again); q->on_main_thread(q); presetFails += all() != v0;
+        pick(other); pick(now); q->on_main_thread(q); presetFails += all() != v0;   // there and back before it was loaded
+    }
+    std::printf("%s: a preset's number and its sound change together\n", presetFails ? "FAIL" : "preset ok");
     q->destroy(q);
 
     p->stop_processing(p); p->deactivate(p); p->destroy(p); entry->deinit();
-    const bool failed = !loaded || diff > 0 || textDiffs > 0 || idFails > 0;
+    const bool failed = !loaded || diff > 0 || textDiffs > 0 || idFails > 0 || presetFails > 0;
     std::printf("%s: %d parameter ids differ from the frozen numbering\n", idFails ? "FAIL" : "ids ok", idFails);
     if (textDiffs) std::printf("FAIL: %d parameters' text does not round-trip\n", textDiffs);
 

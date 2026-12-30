@@ -126,6 +126,18 @@ presets. Browse the complete bank from the plugin preset selector.
 marked USER. A `*` after the name: the settings have changed since. [Content/Parameter Guide.md](<Content/Parameter Guide.md>) explains every parameter, the preset format and how to get a
 darker / brighter / fuller sound; it is made by `python3 tools/make_param_guide.py`.
 
+## Next release
+
+> **If you automated A or B Amp Env, move that automation to Amp Amount (Off = 0%, On = 100%) BEFORE updating. In
+> REAPER the old automation is dropped on opening and permanently lost when you save. Back up the project first.**
+
+Already updated? Don't save the project. Go back to
+[1.1.1](https://github.com/esazhin/BBrigadier/releases/tag/v1.1.1), open your backup and move the automation there.
+
+- **The old Amp Env switches are hidden from hosts.** Amp Amount replaced them, but hosts still listed them: after a
+  reload they read Off with the envelope fully on, and turning them Off did nothing. Projects saved with Amp Env On
+  still open with Amp Amount at 100 % and sound the same.
+
 ## Release 1.1.1
 
 - **Fix: Bitwig and other hosts that run several instances in one process** no longer crash when an editor window

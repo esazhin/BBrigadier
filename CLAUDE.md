@@ -9,6 +9,10 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
 
 ## Rules
 - Parameters are APPEND-ONLY once anything is shared (ids and order). Index 0 gets wiggled by the MPC host.
+- Once a parameter has shipped, its ID and meaning are permanent: never reuse, renumber or redefine it. If one has to be
+  replaced, plan how its automation will carry over BEFORE release: hiding a parameter (automatable = false) makes
+  REAPER drop its envelopes on opening, and the next save loses them. Amp Env (167, lane B 427) stays reserved and hidden;
+  its conversion to Amp Amount in endStateLoad() is permanent.
 - PARAMETER NUMBERS ARE FROZEN FROM 1.2 (Eugene 2026-12-29: 1.1.x automation may break once, never again). CLAP / VST3 id = engine
   index, so "appended" LANE params moved lane B + the globals in 1.0, 1.1 and 1.2. `regress` compares with tools/render/frozen_params.h
   (never edit it to pass; regenerate only before 1.2 ships). After 1.2: new params after the last global, or a CLAP id of their own.
@@ -229,7 +233,7 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   CPU on the device: src/cpu_log.h (MPC build only) writes excitebbd-cpu.txt in the plugin folder every 5 s (preset,
   cards, avg / peak % of the block); fetch with `mpc_remote.py <ip> export ExciteBBD --out <dir>`.
   Deployment target: MPC Live III internal drive, `--drive 1`, `update`/`add` then ONE
-  `restart`, ONLY with Eugene's yes for that install, remind him to save his project first.
+  `restart`, ONLY when Eugene says so for that build; his "push it" covers the restart too, no save warning (2026-12-29).
   Browser image: skins/browser_images/soundsmode.png (270 x 110, confirmed 2026-12-09). MEASURED on the Live III
   (2026-12-09, excitebbd-cpu.txt): Cello 8 cards avg 13.9 % / peak 20.3 % of the block (~1.7 % per card); 16 voices
   fit, no MPC voice / stage cuts needed. Eugene: Sixteen04 + 2 ExciteBBD tracks = 16 % on the MPC meter.
@@ -608,3 +612,18 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
   * CHANGED MARK: the editor writes "Name *" when the settings differ from the preset's own values (ExciteBBD::differsFrom: skin pages,
     SKIN, QUALITY do not count), so turning a knob back or saving clears it. A new CLAP / VST3 instance now loads preset 1 at start
     (it had the bare defaults under preset 1's name).
+- CPU ROUND 2 (2026-12-29, Eugene: "are we using the voices in an efficient way?", FM Chord Monster 2 notes = 8 cards = ~30 % on the Live III):
+  * The Live III has 4 slow + 4 fast (2.4 GHz) cores; a card costs about the same CYCLES there as on the desktop, so desktop cycle counts
+    predict it. Cost of that preset: BBD + basic card half, CLOUD 18 %, HARMONICS 12 %, SPILL 8 %.
+  * BBD_SIMD (bbd.h, the MPC's DSP only; the desktop keeps the double reference): Line::runFast = run<false, 3> with the terms side by side in
+    floats. All presets within -83 dB of before; FM Chord Monster (feedback > 100 %) drifts in phase, same level and spectrum.
+  * CLOUD's delays four at a time (bit-identical, in the CloudSeed patch).
+  * NOTHING IS WORKED OUT AGAIN UNLESS IT MOVED: envelope times, filter settings, tube power curve (bit-identical). Keep it so: a card with
+    routings runs control() every 16 samples. Remembered inputs must be cleared in prepare() (sample rate).
+  * MEASURED on the Live III, two notes held, % of one fast core, before -> after: FM Chord Monster 35.8 -> 30.1, its reverb tail
+    6.6 -> 5.0, Belle's Keys 31.6 -> 26.4, BBD Pad 10.0 -> 8.0, Cello 5.2 -> 4.3 (a slow core needs 3 x as long). The worked-out-per-card
+    rest is 9.5 % of the load, most of it each note's own (pitch, clock, drift). The device has no `nice`: a test sets SCHED_IDLE itself.
+  * Not done, the next big step: cards run one after another; four cards side by side would be a rewrite of Voice::sample.
+- SAM'S PR 2 AND ISSUES 3 / 6 (2026-12-29): Amp Env was already hidden here; the PR's test, rule and README warning came in (lane B's numbers
+  are 1.2's). The MPC's chunk path calls no endStateLoad(), so convertAmpSwitch() also runs in loadExtraState(). PRESET's number changes
+  only once its sound is loaded (clap_entry applyPending / applyProgram); a save loads a waiting preset first (clap_play checks).

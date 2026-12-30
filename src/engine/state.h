@@ -35,6 +35,7 @@ inline void ExciteBBD::saveExtraState(std::vector<uint8_t>& out)
 // (UI thread, after the parameters: a name found in the bank moves its FILE parameter to it; else the index stays)
 inline void ExciteBBD::loadExtraState(const uint8_t* d, size_t n)
 {
+    convertAmpSwitch();                                        // (here too: the MPC's chunk path calls no endStateLoad(), GitHub issue 3)
     if (n < 4 || d[0] != 'E' || d[1] != 'B' || d[2] != 'X') return;
     stateVer_ = d[3];
     size_t pos = 4;
@@ -48,13 +49,18 @@ inline void ExciteBBD::loadExtraState(const uint8_t* d, size_t n)
     }
 }
 
+// (v0.9) AMP ENV On (the old switch, hidden from hosts) -> AMP AMOUNT 100 % / Off. Permanent: never remove it
+inline void ExciteBBD::convertAmpSwitch()
+{
+    for (int l = 0; l < kLanes; ++l)
+        if (get(laneIndex(l, kAmpOn)) >= 0.5f) { set(laneIndex(l, kAmpAmt), 100.0f); set(laneIndex(l, kAmpOn), 0.0f); }
+}
 inline void ExciteBBD::endStateLoad()
 {
     if (stateVer_ < 1)
         for (int l = 0; l < kLanes; ++l)
             for (int k : { (int)kEnvAttack, (int)kEnv2Attack, (int)fp(0, excite::kFAtt), (int)fp(1, excite::kFAtt), (int)fp(2, excite::kFAtt), (int)kAmpAttack })
                 set(laneIndex(l, k), get(laneIndex(l, k)) * kOldAttack);
-    for (int l = 0; l < kLanes; ++l)   // (v0.9) AMP ENV On (the switch, now off screen) -> AMP AMOUNT 100 %
-        if (get(laneIndex(l, kAmpOn)) >= 0.5f) { set(laneIndex(l, kAmpAmt), 100.0f); set(laneIndex(l, kAmpOn), 0.0f); }
+    convertAmpSwitch();
     stateVer_ = 1;
 }

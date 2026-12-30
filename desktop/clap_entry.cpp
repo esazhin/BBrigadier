@@ -177,8 +177,8 @@ struct Plug
         return ebui::bindEngine(eng.get(),
             [this](int id, float v) { if (id < 0 || id >= nParams) return; eng->setNormalised(id, v); queue(0, id, toHost(id)); },
             [this](int id, bool on) { queue(on ? 1 : 2, id, 0.0); },
-            [this] { return program.load(); },
-            [this](int prog) { program.store(prog); pendingProgram.store(prog); if (host) host->request_callback(host); },
+            [this] { const int q = pendingProgram.load(); return q >= 0 ? q : program.load(); },   // (the editor shows the choice at once)
+            [this](int prog) { pendingProgram.store(prog); if (host) host->request_callback(host); },
             &user,
             [this](UserPresets::Item it) {
                 user.setCurrent(it); pendingProgram.store(-1);
@@ -204,21 +204,30 @@ struct Plug
         if (i == kPresetId)
         {   // PRESET: only a change loads one (hosts re-send automation values; re-loading would wipe the edits)
             const int pr = (int)std::lround(v);
-            if (pr == program.load()) return;
+            if (pr == program.load()) { pendingProgram.store(-1); return; }   // (back before the other one was loaded)
+            if (pr == pendingProgram.load()) return;
             pendingProgram.store(pr); if (host) host->request_callback(host); return;
         }
         if (i < 0 || i >= nParams) return;
         if (isFloat(i)) eng->setNormalised(i, (float)v); else eng->set(i, (float)v);
     }
+    // (main thread) a preset that was chosen but not loaded yet
+    void applyPending()
+    {
+        const int prog = pendingProgram.exchange(-1);
+        if (prog >= 0) applyProgram(prog);
+        applyUser();
+    }
     void applyProgram(int prog)
     {
         if (prog < 0 || prog >= eng->numPrograms()) return;
-        program = prog; user.clear();
+        user.clear();
         const float quality = eng->get(Engine::kQuality);       // QUALITY is the user's choice (CPU), not the preset's
         const float skin = eng->get(Engine::kSkin);             // SKIN is the user's choice, not the preset's
         eng->setProgram(prog);
         eng->set(Engine::kQuality, quality);
         eng->set(Engine::kSkin, skin);
+        program = prog;                                         // last: a new number means its sound is there (GitHub issue 6)
         if (hostParams) hostParams->rescan(host, CLAP_PARAM_RESCAN_VALUES);
     }
     // events beyond the reserved room are dropped (a push_back would allocate on the audio thread)
@@ -461,6 +470,7 @@ const clap_plugin_params_t kParams = { parCount, parInfo, parValue, parToText, p
 bool stSave(const clap_plugin_t* p, const clap_ostream_t* os)
 {
     Plug* s = Plug::of(p);
+    s->applyPending();                                          // never a bit of two presets in a saved project
     std::vector<uint8_t> data = s->eng->internalSaveState();
     // a user preset's name (v1.2), between the chunk and the last byte: versions before 1.2 skip it
     if (const std::string u = s->user.current().name; !u.empty())
@@ -497,6 +507,8 @@ bool stLoad(const clap_plugin_t* p, const clap_istream_t* is)
         for (int i = 0; i < s->nParams; ++i) s->eng->set(i, before[(size_t)i]);
         return false;
     }
+    s->pendingProgram.store(-1);                              // (the state is newer than a preset still waiting)
+    { std::lock_guard<std::mutex> l(s->userMx); s->pendingUser = {}; }
     s->eng->endStateLoad();                                   // (a state from before v0.8: its attack times converted)
     s->program = prog < s->eng->numPrograms() ? prog : 0;
     s->user.clear();
@@ -654,9 +666,7 @@ const void* pExt(const clap_plugin_t*, const char* id)
 void pMain(const clap_plugin_t* p)
 {
     Plug* s = Plug::of(p);
-    const int prog = s->pendingProgram.exchange(-1);
-    if (prog >= 0) s->applyProgram(prog);
-    s->applyUser();
+    s->applyPending();
 }
 
 const clap_plugin_t* fCreate(const clap_plugin_factory_t*, const clap_host_t* host, const char* id)
