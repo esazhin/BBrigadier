@@ -3,6 +3,8 @@
 //   script items, space separated:  c<x>,<y> click   r<x>,<y> right-click   d<x>,<y>,<x2>,<y2> drag   w<x>,<y>,<dir> wheel
 //                                    e escape        v<id> print a parameter      P print the preset   L<n> show lane n
 //                                    n<note> play the note for 0.3 s (the meters show it)
+//                                    k<text> type (\\ = space)   K<code> a key: 8 backspace, 13 return, 27 escape
+// User presets go to $BBRIGADIER_USER_PRESETS (set it: the real folder otherwise)
 // coordinates are the editor's own (1480 x 880).
 #define EXCITEBBD_DESKTOP 1
 #include "ExciteBBD.cpp"
@@ -13,10 +15,12 @@
 int main(int argc, char** argv)
 {
     if (argc < 2) { std::fprintf(stderr, "usage: editor_png <out.png> [script]\n"); return 1; }
-    ExciteBBD eng;
+    ExciteBBD eng; eng.setProgram(0);
     int prog = 0;
+    UserPresets user;
     ebui::Ui ui(ebui::bindEngine(&eng, [&](int i, float v) { eng.setNormalised(i, v); }, [](int, bool) {},
-                                 [&] { return prog; }, [&](int k) { prog = k; eng.setProgram(k); }),
+                                 [&] { return prog; }, [&](int k) { prog = k; eng.setProgram(k); }, &user,
+                                 [&](UserPresets::Item it) { user.setCurrent(it); presetfile::Entry e; if (presetfile::parse(it.path, e)) eng.loadPresetValues(eng.presetValues(e)); }),
                 ebui::excSections(), ebui::excFrame());
     std::istringstream in(argc > 2 ? argv[2] : "");
     std::string t;
@@ -30,6 +34,8 @@ int main(int argc, char** argv)
             case 'd': std::sscanf(t.c_str() + 1, "%lf,%lf,%lf,%lf", &a, &b, &c, &d); ui.mouseDown(a, b, 1, false); ui.mouseDrag(c, d); ui.mouseUp(); break;
             case 'w': std::sscanf(t.c_str() + 1, "%lf,%lf,%lf", &a, &b, &c); ui.wheel(a, b, (int)c, false); break;
             case 'e': ui.escape(); break;
+            case 'k': for (size_t i = 1; i < t.size(); ++i) ui.key(t[i] == '\\' ? ' ' : t[i]); break;
+            case 'K': ui.key(std::atoi(t.c_str() + 1)); break;
             case 'v': { const int id = std::atoi(t.c_str() + 1); std::printf("%s = %.3f\n", eng.param(id).name.c_str(), eng.get(id)); break; }
             case 'L': ui.setLane(std::atoi(t.c_str() + 1)); break;
             case 'n':
@@ -49,7 +55,7 @@ int main(int argc, char** argv)
                 }
                 break;
             }
-            case 'P': std::printf("preset %d: %s\n", prog, eng.programName(prog)); break;
+            case 'P': std::printf("preset %d: %s\n", prog, user.current().name.empty() ? eng.programName(prog) : ("user: " + user.current().name).c_str()); break;
             default: break;
         }
     }

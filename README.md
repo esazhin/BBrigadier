@@ -121,6 +121,11 @@ The factory bank includes plucked, bowed, struck, and sustained instruments, inc
 Drum Resonator - Ext In, and Grand BBDiano. Crunchy Pluck uses the tube stages and is level-matched to the other factory
 presets. Browse the complete bank from the plugin preset selector.
 
+**Your own presets** (1.2): SAVE in the editor's header writes a text file to `~/.local/share/BBrigadier/User Presets` (Windows:
+`%APPDATA%\BBrigadier\User Presets`), outside the plugin, so an update never touches it. They follow the factory presets in the list,
+marked USER. A `*` after the name: the settings have changed since. [Content/Parameter Guide.md](<Content/Parameter Guide.md>) explains every parameter, the preset format and how to get a
+darker / brighter / fuller sound; it is made by `python3 tools/make_param_guide.py`.
+
 ## Release 1.1.1
 
 - **Fix: Bitwig and other hosts that run several instances in one process** no longer crash when an editor window

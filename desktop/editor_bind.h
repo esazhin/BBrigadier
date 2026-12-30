@@ -1,6 +1,7 @@
 // editor_bind.h - the editor's layout (sections in signal-flow order) and its binding to the engine. Shared by the CLAP
 // wrapper and tools/editor_png (headless screenshots). Include after ExciteBBD.cpp.
 #pragma once
+#include "user_presets.h"
 #include "editor.h"
 
 namespace ebui {
@@ -212,7 +213,8 @@ inline Frame excFrame()
 // The engine's view for the editor. setNorm / gesture / setProgram are given by the caller (the CLAP wrapper reports
 // them to the host; the PNG tool just writes the engine).
 inline EditorHost bindEngine(ExciteBBD* e, std::function<void(int, float)> setNorm, std::function<void(int, bool)> gesture,
-                             std::function<int()> program, std::function<void(int)> setProgram)
+                             std::function<int()> program, std::function<void(int)> setProgram,
+                             UserPresets* up = nullptr, std::function<void(UserPresets::Item)> loadUser = {})
 {
     EditorHost h;
     h.numParams = [e] { return e->numParams(); };
@@ -288,10 +290,33 @@ inline EditorHost bindEngine(ExciteBBD* e, std::function<void(int, float)> setNo
         if (slot < 0 || slot >= excite::kModSlots) return 0;
         return (int)std::lround(e->get(E::laneIndex(lane, E::modSrc(slot))));
     };
-    h.numPrograms = [e] { return e->numPrograms(); };
-    h.programName = [e](int k) { return std::string(e->programName(k)); };
-    h.program = std::move(program);
-    h.setProgram = std::move(setProgram);
+    if (up)
+    {   // factory presets, then the user's own (user_presets.h: the host's PRESET parameter knows only the factory ones)
+        const int nf = e->numPrograms();
+        up->scan();
+        h.numPrograms = [up, nf] { return nf + up->count(); };
+        h.programName = [e, up, nf](int k) { return k < nf ? std::string(e->programName(k)) : up->item(k - nf).name; };
+        h.program = [up, nf, program] { const int u = up->currentIndex(); return u >= 0 ? nf + u : up->current().name.empty() ? program() : -1; };
+        h.setProgram = [up, nf, setProgram, loadUser](int k) {
+            if (k < nf) { up->clear(); setProgram(k); return; }
+            const UserPresets::Item it = up->item(k - nf);
+            if (!it.path.empty() && loadUser) loadUser(it);
+        };
+        h.isUserProgram = [nf](int k) { return k >= nf; };
+        h.presetShown = [e, up, program] { const std::string u = up->current().name; return u.empty() ? std::string(e->programName(program())) : u; };
+        h.presetModified = [e, up, program] { return up->modified(*e, program()); };
+        h.rescanPresets = [up] { up->scan(); };
+        h.suggestName = [e, up, program] { return up->suggest(e->programName(program())); };
+        h.userFolder = [] { return UserPresets::folder(); };
+        h.savePreset = [e, up](const std::string& n, bool replace) { return (int)up->save(*e, n, replace); };
+    }
+    else
+    {
+        h.numPrograms = [e] { return e->numPrograms(); };
+        h.programName = [e](int k) { return std::string(e->programName(k)); };
+        h.program = std::move(program);
+        h.setProgram = std::move(setProgram);
+    }
     return h;
 }
 

@@ -10,7 +10,7 @@ namespace ebui {
 class Win32Window
 {
 public:
-    Win32Window(EditorHost h, std::vector<Section> s, Frame f) : ui_(std::move(h), std::move(s), std::move(f)) {}
+    Win32Window(EditorHost h, std::vector<Section> s, Frame f) : ui_(std::move(h), std::move(s), std::move(f)) { ui_.setNativeSave(true); }
     ~Win32Window() { close(); }
 
     bool open(void* parent)
@@ -41,6 +41,7 @@ public:
 
     void close()
     {
+        if (dlg_) { HWND d = dlg_; dlg_ = nullptr; EndDialog(d, 0); }      // (the SAVE dialog, should the host close us under it)
         if (hwnd_)
         {
             if (IsWindow(hwnd_))
@@ -231,6 +232,7 @@ private:
                 SetCapture(hwnd);
                 ui_.mouseDown(sx(GET_X_LPARAM(lp)), sy(GET_Y_LPARAM(lp)), right ? 3 : 1, shift);
                 down_ = true;
+                if (ui_.takeSaveRequest()) { down_ = false; ReleaseCapture(); PostMessageW(hwnd, kSaveMsg, 0, 0); }
                 dirty_ = true;
                 redrawNow();
                 InvalidateRect(hwnd, nullptr, FALSE);
@@ -296,6 +298,9 @@ private:
             case WM_KEYDOWN:
                 if (wp == VK_ESCAPE) { ui_.escape(); dirty_ = true; redrawNow(); InvalidateRect(hwnd, nullptr, FALSE); return 0; }
                 break;
+            case kSaveMsg:
+                if (!dlg_) saveDialog(hwnd);
+                return 0;                                  // (saveDialog may have outlived this object: touch nothing here)
             case WM_NCDESTROY:
                 if (timer_) { KillTimer(hwnd, timer_); timer_ = 0; }
                 hwnd_ = nullptr;
@@ -304,6 +309,76 @@ private:
                 break;
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+
+    // ---- SAVE: a small dialog of our own. Hosts read the keys before a plugin window gets them (REAPER's shortcuts, the space bar);
+    // a modal dialog has its own message loop, so typing always works. Built in memory: no resource file
+    static constexpr UINT kSaveMsg = WM_APP + 41;
+    enum { kIdName = 101, kIdNote = 102 };
+    struct SaveDlg { Win32Window* self; EditorHost host; };          // (a copy: the window may go while the dialog is up)
+
+    void saveDialog(HWND hwnd)
+    {
+        alignas(4) WORD t[512] = {};
+        WORD* p = t;
+        auto dw = [&](DWORD v) { *p++ = LOWORD(v); *p++ = HIWORD(v); };
+        auto str = [&](const wchar_t* s) { do *p++ = (WORD)*s; while (*s++); };
+        auto item = [&](DWORD style, short x, short y, short w, short h, WORD id, WORD cls, const wchar_t* s) {
+            if ((p - t) & 1) ++p;                                    // (items start on a DWORD)
+            dw(style | WS_CHILD | WS_VISIBLE); dw(0); *p++ = (WORD)x; *p++ = (WORD)y; *p++ = (WORD)w; *p++ = (WORD)h; *p++ = id;
+            *p++ = 0xFFFF; *p++ = cls; str(s); *p++ = 0;
+        };
+        dw(DS_MODALFRAME | DS_CENTER | DS_SETFONT | WS_POPUP | WS_CAPTION | WS_SYSMENU); dw(0);
+        *p++ = 5; *p++ = 0; *p++ = 0; *p++ = 250; *p++ = 92;
+        *p++ = 0; *p++ = 0; str(L"BBrigadier - Save preset"); *p++ = 9; str(L"MS Shell Dlg 2");
+        item(0, 8, 8, 60, 10, 0xFFFF, 0x0082, L"Preset name");
+        item(ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP, 8, 20, 234, 14, kIdName, 0x0081, L"");
+        item(SS_NOPREFIX, 8, 40, 234, 24, kIdNote, 0x0082, L"");
+        item(BS_DEFPUSHBUTTON | WS_TABSTOP, 136, 70, 50, 15, IDOK, 0x0080, L"Save");
+        item(WS_TABSTOP, 192, 70, 50, 15, IDCANCEL, 0x0080, L"Cancel");
+        SaveDlg d{ this, ui_.host() };
+        DialogBoxIndirectParamW(moduleHandle(), reinterpret_cast<LPCDLGTEMPLATEW>(t), GetAncestor(hwnd, GA_ROOT), &Win32Window::dlgProc, reinterpret_cast<LPARAM>(&d));
+        if (IsWindow(hwnd)) InvalidateRect(hwnd, nullptr, FALSE);
+    }
+
+    static INT_PTR CALLBACK dlgProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp)
+    {
+        auto* d = reinterpret_cast<SaveDlg*>(GetWindowLongPtrW(dlg, GWLP_USERDATA));
+        switch (msg)
+        {
+            case WM_INITDIALOG:
+                d = reinterpret_cast<SaveDlg*>(lp);
+                SetWindowLongPtrW(dlg, GWLP_USERDATA, lp);
+                d->self->dlg_ = dlg;
+                SendDlgItemMessageW(dlg, kIdName, EM_LIMITTEXT, UserPresets::kMaxName, 0);
+                SetDlgItemTextA(dlg, kIdName, d->host.suggestName().c_str());
+                SetDlgItemTextA(dlg, kIdNote, ("Saved in " + d->host.userFolder()).c_str());
+                SendDlgItemMessageW(dlg, kIdName, EM_SETSEL, 0, -1);
+                SetFocus(GetDlgItem(dlg, kIdName));
+                return FALSE;                                        // (the focus is set)
+            case WM_COMMAND:
+                if (LOWORD(wp) == IDCANCEL) { EndDialog(dlg, 0); return TRUE; }
+                if (LOWORD(wp) == IDOK && d)
+                {
+                    char n[128] = {};
+                    GetDlgItemTextA(dlg, kIdName, n, sizeof n);
+                    int r = d->host.savePreset(n, false);
+                    if (r == 1)
+                    {
+                        if (MessageBoxW(dlg, L"There is a preset with this name. Replace it?", L"BBrigadier", MB_YESNO | MB_ICONQUESTION) != IDYES) return TRUE;
+                        r = d->host.savePreset(n, true);
+                    }
+                    if (r == 0) EndDialog(dlg, 1);
+                    else SetDlgItemTextA(dlg, kIdNote, r == 2 ? "Type a name first." : ("Could not write to " + d->host.userFolder()).c_str());
+                    return TRUE;
+                }
+                break;
+            case WM_DESTROY:
+                if (d && d->self->dlg_ == dlg) d->self->dlg_ = nullptr;
+                break;
+            default: break;
+        }
+        return FALSE;
     }
 
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -323,7 +398,7 @@ private:
     }
 
     Ui ui_;
-    HWND parent_ = nullptr, hwnd_ = nullptr;
+    HWND parent_ = nullptr, hwnd_ = nullptr, dlg_ = nullptr;
     UINT_PTR timer_ = 0;
     HDC memDc_ = nullptr;
     HBITMAP dib_ = nullptr;

@@ -42,7 +42,7 @@ inline ExciteBBD::ExciteBBD() : mpc::Plugin(makeInfo())
     addParam(mpc::floatParam("dlramp",  "Pitch Ramp", excite::BbdShifter::kMaxDown, excite::BbdShifter::kMaxUp, 0.0f, "st", 1));   // default 0 (Eugene 2026-12-15; was +5)
     addParam(mpc::logParam  ("dlslap",  "Slap Time", (float)excite::BbdDelay::kSlapMinMs, (float)excite::BbdDelay::kSlapMaxMs, 90.0f, "ms", 0));
     addParam(mpc::floatParam("dlswell", "Delay Swell", 0.0f, 100.0f, 0.0f, "%", 0));
-    addParam(mpc::choiceParam("skin", "Skin", { "Steamworks", "Steampunk", "Digital" }, 0));
+    { mpc::Param p = mpc::choiceParam("skin", "Skin", { "Steamworks", "Steampunk", "Digital" }, 0); p.automatable = false; addParam(p); }   // (a look, not a sound: chosen in the window)
     // (v0.9) CAULDRON: bubbles (grains) from bucket brigades
     addParam(mpc::floatParam("caflame",  "Flame", 0.0f, 100.0f, 40.0f, "%", 0));
     addParam(mpc::floatParam("cadepth",  "Pot Depth", 50.0f, 1500.0f, 400.0f, "ms", 0, 0.5f));
@@ -237,7 +237,9 @@ inline void ExciteBBD::addLaneParams(int l)
     P_(floatParam("x2sync",  "Sync 2", 0.0f, 100.0f, 0.0f, "%", 0));
     P_(floatParam("x2fold",  "Fold 2", 0.0f, 100.0f, 0.0f, "%", 0));
     // OUTPUT AMP envelope: off by default (every existing sound unchanged); on, a VCA on the finished voice
-    P_(choiceParam("ampon",  "Amp Env", { "Off", "On" }, 0));
+    // (hidden from hosts since 1.2: AMP AMOUNT replaced it in 0.9, and loading turns On into Amount 100 % / Off, so hosts showed
+    // "Off" with the envelope fully on - GitHub issue 1. It still works when an old project's automation sets it)
+    { Param p = choiceParam("ampon", "Amp Env", { "Off", "On" }, 0); p.automatable = false; P_(p); }
     P_(floatParam("adly",    "Amp Delay", 0.0f, 2000.0f, 0.0f, "ms", 0, 0.45f));
     P_(floatParam("aatt",    "Amp Attack", 0.03f, 5000.0f, 0.16f, "ms", 2, 0.28f));
     P_(floatParam("adec",    "Amp Decay", 1.0f, 8000.0f, 600.0f, "ms", 0, 0.333f));

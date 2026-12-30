@@ -1,5 +1,14 @@
 cmake_minimum_required(VERSION 3.21)
-project(BBrigadier VERSION 1.1.1 LANGUAGES C CXX)
+# the version is written once for the builds: plugin.json (the CLAP descriptor's own copy is checked against it)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../plugin.json" _PJ)
+string(JSON BB_VERSION GET "${_PJ}" version)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../plugin.json" "${CMAKE_CURRENT_SOURCE_DIR}/clap_entry.cpp")
+project(BBrigadier VERSION ${BB_VERSION} LANGUAGES C CXX)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/clap_entry.cpp" _CE)
+string(FIND "${_CE}" "\"\", \"\", \"\", \"${PROJECT_VERSION}\"," _AT)
+if (_AT EQUAL -1)
+    message(FATAL_ERROR "desktop/clap_entry.cpp's version is not plugin.json's ${PROJECT_VERSION}")
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -104,6 +113,14 @@ else()
     target_link_libraries(bbrigadier-impl PUBLIC PkgConfig::CAIRO PkgConfig::FREETYPE PkgConfig::X11 pthread)
 endif()
 
+# Windows: version number, name and description in the file's Properties (both plugin files)
+set(BB_WIN_RC "")
+if (WIN32)
+    enable_language(RC)
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/version.rc.in" "${CMAKE_CURRENT_BINARY_DIR}/version.rc" @ONLY)
+    set(BB_WIN_RC "${CMAKE_CURRENT_BINARY_DIR}/version.rc")
+endif()
+
 # Helper to enforce self-contained static C++/GCC/winpthread runtime on MinGW / Linux
 function(bbrigadier_apply_link_flags tgt)
     if (MINGW)
@@ -119,7 +136,7 @@ function(bbrigadier_apply_link_flags tgt)
 endfunction()
 
 # ---- 1. CLAP target ----
-add_library(bbrigadier_clap MODULE "${CMAKE_CURRENT_SOURCE_DIR}/clap_export.cpp")
+add_library(bbrigadier_clap MODULE "${CMAKE_CURRENT_SOURCE_DIR}/clap_export.cpp" ${BB_WIN_RC})
 target_link_libraries(bbrigadier_clap PRIVATE bbrigadier-impl)
 target_add_clap_configuration(
     TARGET bbrigadier_clap
@@ -134,7 +151,7 @@ set_target_properties(bbrigadier_clap PROPERTIES
 bbrigadier_apply_link_flags(bbrigadier_clap)
 
 # ---- 2. VST3 target (via clap-wrapper) ----
-add_library(bbrigadier_vst3 MODULE "${CMAKE_CURRENT_SOURCE_DIR}/clap_export.cpp")
+add_library(bbrigadier_vst3 MODULE "${CMAKE_CURRENT_SOURCE_DIR}/clap_export.cpp" ${BB_WIN_RC})
 target_link_libraries(bbrigadier_vst3 PRIVATE bbrigadier-impl)
 target_add_vst3_wrapper(
     TARGET bbrigadier_vst3
@@ -147,14 +164,59 @@ target_add_vst3_wrapper(
 )
 bbrigadier_apply_link_flags(bbrigadier_vst3)
 
-# Copy factory presets and samples into <bundle>/Contents/Resources/Content/Presets | Samples (both Linux and Windows VST3 bundles)
+# <bundle>/Contents/Resources: factory presets, samples, the parameter guide (Content/) and moduleinfo.json (what the plugin is, so
+# that a host can list it without loading it). Content is made afresh: copying over it kept files that had been renamed since
+# (1.1.1 shipped 8 samples twice).
+set(MI "${VST3_SDK_ROOT}/public.sdk")
+add_executable(bb_moduleinfotool
+    "${MI}/samples/vst-utilities/moduleinfotool/source/main.cpp"
+    "${MI}/source/vst/moduleinfo/moduleinfocreator.cpp"
+    "${MI}/source/vst/moduleinfo/moduleinfoparser.cpp"
+    "${MI}/source/vst/hosting/module.cpp"
+    "${MI}/source/vst/utility/stringconvert.cpp"
+    "${MI}/source/vst/hosting/module_$<IF:$<BOOL:${WIN32}>,win32,linux>.cpp"
+)
+target_link_libraries(bb_moduleinfotool PRIVATE base-sdk-vst3)
+bbrigadier_apply_link_flags(bb_moduleinfotool)
+set(MI_RUN bb_moduleinfotool)
+if (WIN32)
+    target_link_libraries(bb_moduleinfotool PRIVATE ole32 uuid shell32)
+    target_link_options(bb_moduleinfotool PRIVATE -municode)
+    if (CMAKE_CROSSCOMPILING)
+        find_program(WINE NAMES wine REQUIRED)               # (the tool loads the plugin it describes)
+        set(MI_RUN ${CMAKE_COMMAND} -E env WINEDEBUG=-all "${WINE}" $<TARGET_FILE:bb_moduleinfotool>)
+    endif()
+endif()
+
+# the VST3 test host (not part of the plugin): cmake --build <dir> --target bb_vst3_play, then bb_vst3_play <BBrigadier.vst3>
+add_executable(bb_vst3_play EXCLUDE_FROM_ALL
+    "${PROJECT_ROOT}/tools/vst3_play.cpp"
+    "${MI}/source/vst/hosting/module.cpp"
+    "${MI}/source/vst/hosting/module_$<IF:$<BOOL:${WIN32}>,win32,linux>.cpp"
+    "${MI}/source/vst/hosting/hostclasses.cpp"
+    "${MI}/source/vst/hosting/pluginterfacesupport.cpp"
+    "${MI}/source/vst/hosting/eventlist.cpp"
+    "${MI}/source/vst/hosting/parameterchanges.cpp"
+    "${MI}/source/vst/hosting/processdata.cpp"
+    "${MI}/source/common/memorystream.cpp"
+    "${MI}/source/vst/utility/stringconvert.cpp"
+)
+target_link_libraries(bb_vst3_play PRIVATE base-sdk-vst3)
+bbrigadier_apply_link_flags(bb_vst3_play)
+if (WIN32)
+    target_link_libraries(bb_vst3_play PRIVATE ole32 uuid shell32)
+endif()
+
+set(BB_RES "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources")
 add_custom_target(bbrigadier_presets
-    DEPENDS bbrigadier_vst3
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources/Content/Presets"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_ROOT}/Content/Presets" "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources/Content/Presets"
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources/Content/Samples"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_ROOT}/Content/Samples" "$<TARGET_FILE_DIR:bbrigadier_vst3>/../Resources/Content/Samples"
-    COMMENT "Copying factory presets into BBrigadier.vst3 bundle Resources"
+    DEPENDS bbrigadier_vst3 bb_moduleinfotool
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${BB_RES}/Content"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${BB_RES}/Content"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${PROJECT_ROOT}/Content" "${BB_RES}/Content"
+    COMMAND ${CMAKE_COMMAND} -E rm -f "${BB_RES}/moduleinfo.json"
+    COMMAND ${MI_RUN} -create -version "${PROJECT_VERSION}" -path "${ASSET_OUT_DIR}/VST3/BBrigadier.vst3" -output "${BB_RES}/moduleinfo.json"
+    COMMENT "BBrigadier.vst3: presets, samples, guide, moduleinfo.json"
+    VERBATIM
 )
 
 add_custom_target(bbrigadier_all DEPENDS bbrigadier_clap bbrigadier_presets)

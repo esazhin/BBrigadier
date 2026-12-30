@@ -5,6 +5,8 @@
 #define EXCITEBBD_DESKTOP 1
 #include "ExciteBBD.cpp"
 
+#include <chrono>
+#include <clocale>
 #include <atomic>
 #include <chrono>
 #include <thread>

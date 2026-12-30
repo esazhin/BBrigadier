@@ -591,3 +591,20 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
     by FM or SAMPLE is skipped).
   * Measuring: desktop time is noisy and flatters libm and memory use; count cycles (perf_event_open) and trust the device log
     (excitebbd-cpu.txt; "cards 0" lines show the effects alone). MPC per card ~3.4 % for this preset.
+- 1.2 FEEDBACK ROUND (2026-12-29, from a user's list):
+  * USER PRESETS: desktop/user_presets.h, SAVE in the header. Listed after the factory ones in the EDITOR only, never in the host's
+    PRESET parameter: its range is the number of factory presets and VST3 automation is a share of that range. (So a new FACTORY preset
+    moves PRESET automation in VST3 projects.) The name travels in the CLAP state as a trailer (name, length byte, "UPRE") before the
+    last byte; older versions skip it. Linux types into the editor's own field; Windows asks in a modal dialog, because hosts take
+    the keys of a plugin window (REAPER). Test: editor_png k / K items with $BBRIGADIER_USER_PRESETS set.
+  * HIDDEN from hosts: AMP ENV (still works when automation sets it; checked through VST3) and SKIN. CPU LOAD is read-only.
+  * VST3 MIDI controllers are named ("Ch 1 CC 74"), NOT flagged kIsHidden: the SDK defines hidden as "cannot be changed from outside".
+  * PARAMETER GUIDE: a new parameter needs a line in tools/param_notes.txt, then `python3 tools/make_param_guide.py` (package_dist.sh
+    refuses to pack a stale guide).
+  * VERSION: plugin.json, and clap_entry.cpp's copy (CMake stops when they differ). The .rc, moduleinfo.json and zip names follow.
+  * The VST3 bundle's Content is made afresh on every build (1.1.1 shipped 8 renamed samples twice). BUILD_DIR=<dir> builds elsewhere.
+  * VST3 TEST: `/usr/bin/cmake --build desktop/build-linux --target bb_vst3_play`, then bb_vst3_play <BBrigadier.vst3> (Windows: wine).
+    A wrapper interface such as IMidiMapping exists only after initialize().
+  * CHANGED MARK: the editor writes "Name *" when the settings differ from the preset's own values (ExciteBBD::differsFrom: skin pages,
+    SKIN, QUALITY do not count), so turning a knob back or saving clears it. A new CLAP / VST3 instance now loads preset 1 at start
+    (it had the bare defaults under preset 1's name).

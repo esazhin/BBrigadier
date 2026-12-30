@@ -26,22 +26,9 @@ static void applySet(ExciteBBD& e)
 // a factory preset file from the engine's state (non-defaults), then read back as the plugin would
 static int writePresetFile(ExciteBBD& e, const char* path, const std::string& name)
 {
-    FILE* f = std::fopen(path, "w"); if (!f) { std::perror(path); return 1; }
-    std::fprintf(f, "# BBrigadier preset: \"id = value\" (plain values); anything not listed = default\nname = %s\n", name.c_str());
-    int n = 0;
-    for (int i = 0; i < e.numParams(); ++i)
-    {
-        const auto& p = e.param(i); const float v = e.get(i);
-        if (ExciteBBD::isPageParam(i) || i == ExciteBBD::kQuality || i == ExciteBBD::kSkin) continue;   // the screen's / the install's, not the sound's
-        if (std::fabs(v - p.def) > 1e-6f * (p.max - p.min)) { presetfile::write(f, p.id, v); ++n; }
-    }
-    for (int j = 0; j < ExciteBBD::kNumSmpFileParams; ++j)       // the SAMPLE FILE by name too, when one is in use
-    {
-        const int pf = ExciteBBD::smpFileParam(j), pm = pf - (ExciteBBD::kSmpFile - ExciteBBD::kSmpMix);
-        const std::string nm = ExciteBBD::sampleNameAt(e.get(pf));
-        if (!nm.empty() && (e.get(pm) > 0.0f || e.get(pf) != e.param(pf).def)) std::fprintf(f, "%s.name = %s\n", e.param(pf).id.c_str(), nm.c_str());
-    }
-    std::fclose(f); std::printf("%s: %s, %d values\n", path, name.c_str(), n);
+    const int n = e.writePreset(path, name);
+    if (n < 0) { std::perror(path); return 1; }
+    std::printf("%s: %s, %d values\n", path, name.c_str(), n);
     presetfile::Entry back; Host h2; float worst = 0; int wi = -1;
     if (presetfile::parse(path, back))
         for (const auto& kv : back.values) for (int i = 0; i < h2.e.numParams(); ++i) if (h2.e.param(i).id == kv.first) h2.e.set(i, kv.second);

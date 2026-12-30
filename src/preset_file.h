@@ -10,13 +10,14 @@
 // the MPC build (an MPC instrument gets no audio input: Ext In presets). "<id>.name = text" is a
 // text value (the SAMPLE FILE's name: it wins over the index, which moves when the folder changes).
 //
-// NOT realtime: file I/O and allocation. Called from the constructor only.
+// NOT realtime: file I/O and allocation. Never from the audio thread.
 #pragma once
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cctype>
+#include <charconv>
 #include <string>
 #include <vector>
 #ifdef _WIN32
@@ -55,6 +56,17 @@ inline std::string nameFromFile(const std::string& path)
     return trim(f);
 }
 
+// numbers with a point whatever the host's locale says: strtof reads "0.5" as 0 (and printf writes "0,5") under a comma locale
+inline bool number(const std::string& s, float& v)
+{
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+    const char* a = s.c_str(); if (*a == '+') ++a;
+    return std::from_chars(a, s.c_str() + s.size(), v).ec == std::errc();
+#else
+    char* end = nullptr; v = std::strtof(s.c_str(), &end); return end != s.c_str();
+#endif
+}
+
 inline bool parse(const std::string& path, Entry& out)
 {
     std::FILE* f = std::fopen(path.c_str(), "rb"); if (!f) return false;
@@ -75,8 +87,7 @@ inline bool parse(const std::string& path, Entry& out)
         if (key == "name") { out.name = val; continue; }
         if (key == "mpc") { out.mpc = !(val == "off" || val == "0"); continue; }   // "mpc = off": not in the MPC build
         if (key.size() > 5 && key.compare(key.size() - 5, 5, ".name") == 0) { out.texts.emplace_back(key, val); continue; }
-        char* end = nullptr; const float v = std::strtof(val.c_str(), &end);
-        if (end != val.c_str()) out.values.emplace_back(key, v);
+        float v = 0.0f; if (number(val, v)) out.values.emplace_back(key, v);
     }
     std::fclose(f);
     return true;
@@ -175,6 +186,11 @@ inline std::string findSampleFolder(const std::string& pluginFolder)
 }
 
 // value text that reads back as the same float
-inline void write(std::FILE* f, const std::string& id, float v) { std::fprintf(f, "%s = %.9g\n", id.c_str(), (double)v); }
+inline void write(std::FILE* f, const std::string& id, float v)
+{
+    char b[48]; std::snprintf(b, sizeof b, "%.9g", (double)v);
+    for (char& c : b) if (c == ',') c = '.';
+    std::fprintf(f, "%s = %s\n", id.c_str(), b);
+}
 
 } // namespace presetfile

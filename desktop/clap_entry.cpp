@@ -56,7 +56,7 @@ struct Engine : public ExciteBBD
 const char* const kFeatures[] = { CLAP_PLUGIN_FEATURE_INSTRUMENT, CLAP_PLUGIN_FEATURE_SYNTHESIZER, CLAP_PLUGIN_FEATURE_STEREO, nullptr };
 
 const clap_plugin_descriptor_t kDesc = {
-    CLAP_VERSION_INIT, "org.excitebbd.excitebbd", "BBrigadier", "esazhin", "", "", "", "1.1.1",
+    CLAP_VERSION_INIT, "org.excitebbd.excitebbd", "BBrigadier", "esazhin", "", "", "", "1.2.0",
     "Exciter / bucket-brigade resonator synth: 2 lanes x 8 voice cards, 2 exciters per voice", kFeatures,
 };
 
@@ -134,6 +134,8 @@ struct Plug
     std::vector<float> inCopy;                         // sized in activate (no allocation while processing)
     std::atomic<int> pendingProgram{ -1 };
     std::atomic<int> program{ 0 };
+    UserPresets user;                                  // the user's own presets (editor only: see user_presets.h)
+    std::mutex userMx; UserPresets::Item pendingUser;  // one picked in the editor, loaded on the main thread
     // the editor: its edits are reported to the host (value / gesture begin / gesture end) from process / flush
 #if defined(_WIN32)
     std::unique_ptr<ebui::Win32Window> gui;
@@ -176,7 +178,22 @@ struct Plug
             [this](int id, float v) { if (id < 0 || id >= nParams) return; eng->setNormalised(id, v); queue(0, id, toHost(id)); },
             [this](int id, bool on) { queue(on ? 1 : 2, id, 0.0); },
             [this] { return program.load(); },
-            [this](int prog) { program.store(prog); pendingProgram.store(prog); if (host) host->request_callback(host); });
+            [this](int prog) { program.store(prog); pendingProgram.store(prog); if (host) host->request_callback(host); },
+            &user,
+            [this](UserPresets::Item it) {
+                user.setCurrent(it); pendingProgram.store(-1);
+                { std::lock_guard<std::mutex> l(userMx); pendingUser = std::move(it); }
+                if (host) host->request_callback(host);
+            });
+    }
+    void applyUser()
+    {
+        UserPresets::Item it;
+        { std::lock_guard<std::mutex> l(userMx); std::swap(it, pendingUser); }
+        presetfile::Entry e;
+        if (it.path.empty() || !presetfile::parse(it.path, e)) return;
+        eng->loadPresetValues(eng->presetValues(e));
+        if (hostParams) hostParams->rescan(host, CLAP_PARAM_RESCAN_VALUES);
     }
 
     static Plug* of(const clap_plugin_t* p) { return static_cast<Plug*>(p->plugin_data); }
@@ -196,7 +213,7 @@ struct Plug
     void applyProgram(int prog)
     {
         if (prog < 0 || prog >= eng->numPrograms()) return;
-        program = prog;
+        program = prog; user.clear();
         const float quality = eng->get(Engine::kQuality);       // QUALITY is the user's choice (CPU), not the preset's
         const float skin = eng->get(Engine::kSkin);             // SKIN is the user's choice, not the preset's
         eng->setProgram(prog);
@@ -259,6 +276,7 @@ bool pInit(const clap_plugin_t* p)
     Plug* s = Plug::of(p);
     s->eng = std::make_unique<Engine>();
     s->nParams = s->eng->numParams();
+    s->eng->setProgram(0);                 // a new instance plays the preset it names (it had the bare defaults under preset 1's name)
     s->hostParams = static_cast<const clap_host_params_t*>(s->host->get_extension(s->host, CLAP_EXT_PARAMS));
     s->midi.reserve(4096);
     return true;
@@ -358,7 +376,8 @@ bool parInfo(const clap_plugin_t* p, uint32_t index, clap_param_info_t* info)
         else { info->min_value = q.min; info->max_value = q.max; }
         info->default_value = q.def;
     }
-    info->flags |= q.automatable ? CLAP_PARAM_IS_AUTOMATABLE : CLAP_PARAM_IS_HIDDEN;   // (MPC skin pages: UI state)
+    info->flags |= q.automatable ? CLAP_PARAM_IS_AUTOMATABLE : CLAP_PARAM_IS_HIDDEN;   // (MPC skin pages, SKIN: UI state; the old AMP ENV)
+    if ((int)index == E::kCpuLoad) info->flags |= CLAP_PARAM_IS_READONLY;
     return true;
 }
 bool parValue(const clap_plugin_t* p, clap_id id, double* v)
@@ -400,6 +419,7 @@ bool parFromText(const clap_plugin_t* p, clap_id id, const char* text, double* v
     // a number, read as the value shown (Hz, ms, %, st ...; "k" = x1000, " s" = seconds); accepted if it formats back
     char* end = nullptr; const double x = std::strtod(text, &end);
     const bool fl = q.kind == mpc::Param::Kind::Float;
+    double typed = x;                         // the number in the parameter's own unit: "4 kHz" = 4000, "1.5 s" = 1500 (ms)
     auto fromPlain = [&](double plain) { return fl ? (double)q.toNormalised((float)plain) : std::clamp(std::round(plain), (double)q.min, (double)q.max); };
     if (end != text)
     {
@@ -417,7 +437,10 @@ bool parFromText(const clap_plugin_t* p, clap_id id, const char* text, double* v
         if (textOf(s, i, c) == text) { *v = c; return true; }
     }
     if (end == text) return false;
-    *v = fromPlain(x);                        // a plain number typed by the user
+    while (*end == ' ') ++end;
+    if (q.unit == "Hz" && (*end == 'k' || *end == 'K')) typed *= 1000.0;
+    if (q.unit == "ms" && *end == 's') typed *= 1000.0;
+    *v = fromPlain(typed);                        // a plain number typed by the user
     return true;
 }
 void parFlush(const clap_plugin_t* p, const clap_input_events_t* in, const clap_output_events_t* out)
@@ -439,6 +462,14 @@ bool stSave(const clap_plugin_t* p, const clap_ostream_t* os)
 {
     Plug* s = Plug::of(p);
     std::vector<uint8_t> data = s->eng->internalSaveState();
+    // a user preset's name (v1.2), between the chunk and the last byte: versions before 1.2 skip it
+    if (const std::string u = s->user.current().name; !u.empty())
+    {
+        const size_t len = std::min<size_t>(u.size(), 255);
+        data.insert(data.end(), u.begin(), u.begin() + (std::ptrdiff_t)len);
+        data.push_back((uint8_t)len);
+        for (char c : { 'U', 'P', 'R', 'E' }) data.push_back((uint8_t)c);
+    }
     data.push_back((uint8_t)(s->program & 0xFF));
     size_t done = 0;
     while (done < data.size())
@@ -468,6 +499,13 @@ bool stLoad(const clap_plugin_t* p, const clap_istream_t* is)
     }
     s->eng->endStateLoad();                                   // (a state from before v0.8: its attack times converted)
     s->program = prog < s->eng->numPrograms() ? prog : 0;
+    s->user.clear();
+    if (const size_t n = data.size() - 1; n > 5 && std::memcmp(data.data() + n - 4, "UPRE", 4) == 0 && (size_t)data[n - 5] + 5 <= n)
+    {
+        const char* end = reinterpret_cast<const char*>(data.data() + n - 5);
+        s->user.scan();
+        s->user.selectByName(std::string(end - data[n - 5], end));
+    }
     if (s->hostParams) s->hostParams->rescan(s->host, CLAP_PARAM_RESCAN_VALUES);
     return true;
 }
@@ -618,6 +656,7 @@ void pMain(const clap_plugin_t* p)
     Plug* s = Plug::of(p);
     const int prog = s->pendingProgram.exchange(-1);
     if (prog >= 0) s->applyProgram(prog);
+    s->applyUser();
 }
 
 const clap_plugin_t* fCreate(const clap_plugin_factory_t*, const clap_host_t* host, const char* id)

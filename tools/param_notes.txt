@@ -1,0 +1,214 @@
+# What each parameter does, for the parameter guide (tools/make_param_guide.py -> Content/Parameter Guide.md).
+# "id | what it does to the sound | only matters when". Lane parameters: lane A's id (lane B is the same with "b_" in front).
+# Exciter 2, ENVELOPE 2 and the filters after the first take the text of their twin (see TWINS in the script).
+# A parameter without a line here stops the guide from being made; "--check" tells if it is out of date.
+exshape | Wave of the oscillator, morphing sine > triangle > saw > square. More harmonics = a brighter, richer strike.
+extune | Oscillator pitch in semitones against the key. The note you hear stays the resonator's; this changes which of its harmonics get fed.
+exfine | Fine pitch of the oscillator. A few cents against the resonator give slow beating.
+exnoise | Crossfades the oscillator into noise. Breath, bow, hammer and pick noise.
+nrate | Rate of the noise: low = crunchy, stepped; White = full noise. | Noise Mix is up
+exext | Feeds the plugin's audio input or sidechain into exciter 1: up to 50 % added, above that the oscillator fades out until only the input is left. | something is routed to the plugin's input
+exlvl | How hard exciter 1 drives the resonator. More is louder and also denser, since the loop saturates.
+x2lvl | How hard exciter 2 drives the resonator. | Exciter 2 is on
+edly | Time before exciter 1 starts.
+eatt | Fade-in of exciter 1. Short = plucked or struck, long = bowed or blown.
+edec | How long the strike lasts. Longer feeds the resonator more: fuller and less plucky.
+esus | How much exciter 1 goes on feeding while the key is held. It hardly changes a note whose Feedback is high, since the loop keeps ringing by itself.
+erel | How long exciter 1 goes on after the key is let go.
+evel | How much key velocity changes exciter 1's level.
+x2on | Switches exciter 2 on. Off costs no CPU and silences everything named "2".
+blend | Old balance between the exciters, not on the panel any more: 50 % = both full. Use Level and Level 2 instead. | both exciters are on
+incut | Low-pass on what enters the resonator. Lower = softer, duller strike, less click.
+rtune | Pitch of the resonator in semitones: this is the pitch you hear.
+rfine | Fine pitch of the resonator.
+fb | How long the note rings: the value shows the decay time. 100 % holds for ever, above that it oscillates by itself.
+fbtrack | Evens out the decay over the keyboard. 0 % = the raw loop, where high notes die much faster.
+pol | + is the full harmonic series; - inverts the loop: hollow, odd harmonics, like a clarinet or a stopped pipe. The key stays in tune.
+stages | Number of buckets in the delay chip. Fewer = slower clock: grittier, darker, more aliasing. More = cleaner and more CPU.
+hiss | Noise of the bucket-brigade chip, following the note.
+rdamp | How fast the ring is damped after the key is let go. The value is the time; it can only shorten what Feedback gives.
+fbcut | Low-pass inside the loop: the higher harmonics lose more on every pass. Lower = the note darkens faster. The strongest "darker" control.
+drive | Saturation inside the loop. Thickens sustained notes and evens out their level.
+mix | Balance of the bare exciter (0 %) and the resonator (100 %). A little dry adds attack.
+pan | Place of the lane in the stereo image.
+level | Volume of the lane. Balance presets here and leave Master at 0.
+lshape | Wave of LFO 1. S&H = random steps.
+lrate | Speed of LFO 1. | LFO 1 Mode is Free or Retrig
+lpitch | Vibrato depth of LFO 1.
+lfbcut | How far LFO 1 moves the loop's low-pass: a slow or pulsing change of brightness.
+epitch | Exciter 1's envelope bends the pitch: a short envelope gives a drum-like drop or a chirp.
+voices | Cards this lane may use. Off = lane silent, 1 = mono.
+analog | How much the cards differ and drift, as in an old polysynth.
+spread | Width: how far notes sit from the centre.
+glide | Slide time from one note to the next.
+legato | Tied notes change pitch without a new strike. | Voices is 1
+bend | Range of the pitch wheel.
+spmode | What sets a note's place: its key (low left, high right) or the card playing it. | Spread is up
+assign | Which free card a new note takes: the next in turn, or the first free one.
+steal | What a taken-over card does with its old ring: sweeps to the new pitch, or is cut short first. | more notes ring than there are Voices
+keeplow | Never steal the lowest held note.
+sendch | Send of this lane into the BBD chorus (about 53 % = unity). | Chorus On is on
+senddl | Send of this lane into the BBD delay (about 53 % = unity). | Delay On is on
+l1mode | Free = runs by itself, Retrig = restarts with each note, Sync = follows the host's tempo.
+l1div | Note value of LFO 1. | LFO 1 Mode is Sync
+l2shape | Wave of LFO 2. S&H = random steps. | a routing uses LFO 2
+l2rate | Speed of LFO 2. | a routing uses LFO 2 and its Mode is Free or Retrig
+l2mode | Free = runs by itself, Retrig = restarts with each note, Sync = follows the host's tempo. | a routing uses LFO 2
+l2div | Note value of LFO 2. | LFO 2 Mode is Sync
+m1src | What moves the target of this routing.
+m1dst | The parameter being moved. In a preset file: its number within the lane (the # column of this guide), -1 = none.
+m1dep | How far it is moved, as a share of the target's range; negative = the other way.
+f1cut | Cutoff of the filter on exciter 1, before the resonator: the colour of the strike, not of the ring.
+f1res | Peak at the cutoff.
+f1env | How far this filter's envelope moves the cutoff; negative = downwards.
+f1key | How far the cutoff follows the keys. Keeps high notes from getting dull.
+f1vel | Harder notes are brighter.
+f1mode | Low-pass (0) through band-pass (50) to high-pass (100).
+f1drv | Drive into the filter: warmer, then dirtier.
+f1acc | Extra cutoff and snap on hard notes only.
+f1dly | Time before this filter envelope starts. | its Env Amt is not 0
+f1att | Attack of this filter envelope. | its Env Amt is not 0
+f1dec | Decay of this filter envelope. | its Env Amt is not 0
+f1sus | Level this filter envelope holds. | its Env Amt is not 0
+f1rel | Release of this filter envelope. | its Env Amt is not 0
+f1model | Which analogue filter is modelled. | Quality is HQ (ECO always plays CLEAN)
+ofcut | Cutoff of the filter after the resonator: the tone of the whole note.
+heat | Saturates the middle of the exciter mix, around Color: more bite and body in the strike.
+color | The centre of what Heat drives. | Heat is up
+detune | Spreads the pitches of the exciters and the resonator apart: chorus-like movement.
+atramp | How smoothly pressure arrives. | a routing uses Aftertouch
+unison | Cards stacked on each note. Dynamic shares all of them among the held keys.
+unidet | Pitch spread of the stack. | Unison is on
+uniwid | Stereo width of the stack. | Unison is on
+exwarp | Squeezes one half of the wave: pulse width on a square, a sharper, more nasal tone on the others.
+exsync | Hard sync, up to 8 times the pitch: the tearing lead sound.
+exfold | Wave folder: adds metallic, reedy harmonics.
+adly | Time before the amp envelope starts. | Amp Amount is up
+aatt | Fade-in of the finished note. | Amp Amount is up
+adec | How fast the finished note falls to Amp Sustain. | Amp Amount is up
+asus | Level the finished note holds while the key is down. | Amp Amount is up
+arel | Fade-out of the finished note after the key is let go. | Amp Amount is up
+avel | Velocity on the amp envelope; not on the panel. | Amp Amount is up
+aamt | How much the amp envelope shapes the finished note: 0 = not at all, 100 % = fully. This is what makes Amp Sustain and Amp Release audible.
+sendca | How much of the lane goes through the Cauldron instead of straight on; 100 % = only the Cauldron. | Cauldron On is on
+grmix | Replaces the exciter with a cloud of short grains of itself.
+grpos | Where in the captured sound the grains start; not on the panel. | the exciter's Grain Mix is up
+grscan | Moves that place by itself; not on the panel. | the exciter's Grain Mix is up
+grsize | Length of a grain. Short = buzz, long = smooth. | the exciter's Grain Mix is up
+grdens | Grains per second. | the exciter's Grain Mix is up
+grspread | How far apart in the captured sound the grains start. | the exciter's Grain Mix is up
+grpitch | Random pitch per grain, up or down. | the exciter's Grain Mix is up
+grfrz | Keeps the strike and plays grains of it for as long as the key is held, so a pluck sustains. | the exciter's Grain Mix is up
+bbdchip | Which delay chip: Juno-60 = the reference, MN3005 = darker, SAD1024 = darkest and roughest, Hi-Fi = open and clean (more CPU).
+bbdcomp | Compander around the chip: less hiss, some breathing.
+bbdbl | The chip's clock leaking into the sound: a high whine that follows the note.
+ex1on | Switches exciter 1 on or off.
+lmute | Mutes the lane.
+pretube | Which preamp tube. | Pre Drive is up
+predrv | Preamp distortion on the whole lane, so chords growl together. Off = the preamp and its tone controls are skipped.
+tbass | Bass of the tube amp. | a tube drive is up
+tmid | Middle of the tube amp. | a tube drive is up
+ttreb | Treble of the tube amp. | a tube drive is up
+amptube | Which power tube; Edison is a light bulb used as a slow compressor. | Amp Drive is up
+ampdrv | Power amp distortion on the whole lane.
+tpres | Upper-middle edge of the power amp. | Amp Drive is up
+tsag | How far the power supply gives in on loud notes: softer attack, some pumping. | Amp Drive is up
+stiff | Stretches the overtones as a stiff string does: 50 % = like a piano, more = bell-like.
+bright | Gives back some of the treble the loop loses; not on the panel. Mostly heard on ringing notes above C4.
+hammix | Replaces the oscillator with a modelled hammer hitting the string; velocity changes its tone, not only its level.
+hamhard | Material of the hammer: felt, wood, steel. Harder = brighter and shorter contact. | the exciter's Hammer is up
+hammass | Weight of the hammer. Heavier = longer contact: rounder and louder. | the exciter's Hammer is up
+hampos | Where it strikes along the string: 12.5 % takes out every 8th harmonic, 50 % every 2nd. | the exciter's Hammer is up
+hamthud | Knock of the body under the strike. | the exciter's Hammer is up
+hamthz | Pitch of that knock. | the exciter's Thud is up
+smpmix | Replaces the oscillator with a recorded sample as the strike.
+smpfile | Which file of the Samples folder. In a preset file write "<id>.name = Piano Hit C2": the name wins over the number. | the exciter's Sample Mix is up
+smpstart | Where in the file it starts. | the exciter's Sample Mix is up
+smplen | How much of the file is played. Short = only its attack. | the exciter's Sample Mix is up
+smpkey | 100 % = the sample follows the keys, 0 % = always its own pitch. | the exciter's Sample Mix is up
+smptune | Pitch of the sample. | the exciter's Sample Mix is up
+harm | Grows new overtones from the ringing note by FM. The note itself keeps its level and its decay.
+harmrt | Which overtones: whole numbers are harmonic, 1.41 / 2.76 / 3.5 metallic, 0.5 an octave below. | Harmonics is up
+spill | A second body that rings along: odd harmonics > bell > gong > metal bar.
+spillamt | How much of that body is added. | Spill is up
+fmmix | Replaces the oscillator with a two-operator FM strike: electric piano, bell, metal.
+fmpunch | How much of the FM strike is heard directly, ahead of the resonator. | the exciter's FM Mix is up
+fmdepth | How many overtones the FM makes: bright or dull. | the exciter's FM Mix is up
+fmratio | Which overtones: whole numbers are harmonic, 1.41 / 2.76 / 3.5 metallic. | the exciter's FM Mix is up
+fmdly | Time before the FM envelope starts. | the exciter's FM Mix is up (exciter 1's also moves Harmonics)
+fmatt | Attack of the FM's overtones. | the exciter's FM Mix is up (exciter 1's also moves Harmonics)
+fmdec | How fast the overtones fall to FM Sustain. | the exciter's FM Mix is up (exciter 1's also moves Harmonics)
+fmsus | Overtones left while the key is held. | the exciter's FM Mix is up (exciter 1's also moves Harmonics)
+fmrel | How fast they go after the key is let go; Hold = they stay while the note rings. | the exciter's FM Mix is up (exciter 1's also moves Harmonics)
+fmamt | How much of the FM's overtones is mixed in; 0 leaves the bare note. | the exciter's FM Mix is up (exciter 1's also moves Harmonics)
+mode | Layer = both lanes on every key, Split = A below and B above the split key, Channel = MIDI channel 1 plays A and 2 plays B.
+split | Where lane B starts. | Lane Mode is Split
+splitfade | Keys above the split on which A fades into B. | Lane Mode is Split
+master | Volume of everything, before a soft limit at the output. Factory presets keep it at 0.
+quality | HQ = the modelled analogue filters, ECO = the clean filter everywhere (less CPU). Presets do not change it.
+chon | Switches the chorus on.
+chrate | Speed of the chorus.
+chdepth | How far it sways.
+chtime | Delay of the chorus: short = flanger-like, long = wide and seasick.
+chfb | Feedback: a flanger's whistle.
+chret | Volume of the chorus.
+chlow | Takes lows out of what goes in, so the bass stays firm.
+chhigh | Takes highs out of what goes in.
+chtodl | Sends the chorus into the delay. | Delay On is on
+chtoca | Sends the chorus into the Cauldron. | Cauldron On is on
+chchip | Which delay chip the chorus uses (as BBD Chip).
+chstages | Buckets of the chorus. Fewer = grittier.
+chcomp | Compander: less hiss, some breathing.
+chbleed | Clock whine of the chorus.
+dlon | Switches the delay on.
+dlsync | Free = Delay Time, Sync = Delay Div at the host's tempo. | Delay Mode is not Slap
+dltime | Echo time. | Delay Sync is Free, Delay Mode is not Slap
+dldiv | Echo time as a note value. | Delay Sync is Sync, Delay Mode is not Slap
+dlfb | Number of repeats; above 100 % they build up. | Delay Mode is not Slap
+dltone | Low-pass on the repeats. | Delay Mode is not Slap
+dlmod | Pitch wobble of the repeats, like a worn tape.
+dlping | Repeats jump between left and right.
+dlret | Volume of the delay.
+dllow | Takes lows out of what goes in.
+dlhigh | Takes highs out of what goes in.
+dltoca | Sends the delay into the Cauldron. | Cauldron On is on
+dlduck | Turns the echoes down while you play, so they fill the gaps.
+dlduckrel | How fast they come back. | Delay Duck is up
+dlmode | Echo; Multi-Tap = several taps of one chip; Pitch Ramp = every repeat moves in pitch; Slap = one short echo.
+dltaps | Rhythm of the taps. | Delay Mode is Multi-Tap
+dlspread | Stereo width of the taps. | Delay Mode is Multi-Tap
+dlramp | Pitch step of each repeat. | Delay Mode is Pitch Ramp
+dlslap | Time of the single echo. | Delay Mode is Slap
+dlswell | Fades each echo in, without its attack.
+dlchip | Which delay chip the echo uses (as BBD Chip).
+dlstages | Buckets of the delay. Fewer = darker and grittier at the same time.
+dlcomp | Compander: less hiss, some breathing.
+dlbleed | Clock whine of the delay.
+caon | Switches the Cauldron (granular effect) on.
+caflame | The main control: from a few small bubbles to a rolling boil.
+cadepth | How much of the past sound is in the pot for the grains to pick from.
+calid | Closes the pot: nothing new goes in, the grains go on playing what is there.
+casize | Length of the grains.
+carate | Grains per second, before Flame.
+casoft | Edges of the grains: 0 = clicky pops, 50 % = no clicks, 100 % = swells.
+capitch | How far big bubbles drop in pitch.
+caspread | Stereo width of the grains.
+cacolour | Sends the grains through a bucket-brigade chip: darker.
+caret | Volume of the Cauldron.
+catoch | Sends the Cauldron into the chorus. | Chorus On is on
+catodl | Sends the Cauldron into the delay. | Delay On is on
+caharm | Volume of the three harmony voices.
+cahmode | How the harmony voices take turns: all at once, one after the other, in waves ... | Harmony is up
+cav1 | Interval of voice 1. | Harmony is up
+cav2 | Interval of voice 2. | Harmony is up
+cav3 | Interval of voice 3. | Harmony is up
+camotion | Speed of the moving harmony modes. | Harmony is up and Harmony Mode moves
+rvon | Switches the reverb on (on everything, before Master).
+rveng | Cloud = lush and long (most CPU), Plate = dense and bright, Hall = darker.
+rvsize | The room, from a Spoon to a Silo.
+rvdecay | Shorter or longer than the room's own decay (50 % = as it is).
+rvtone | Darker or brighter than the room (50 % = as it is).
+rvpre | Extra gap before the reverb. Keeps the attack clear.
+rvamt | Amount of reverb.
+xyx | Fades between lane A (0 %) and lane B (100 %); 50 % = both full.
+xyy | Fades between exciter 1 (0 %) and exciter 2 (100 %) in both lanes; 50 % = both full.

@@ -77,7 +77,14 @@ private:
                         break;
                     case LeaveNotify: if (!down) ui_.hover(-1, -1); break;
                     case ButtonRelease: if (e.xbutton.button == 1 || e.xbutton.button == 3) { ui_.mouseUp(); down = false; } break;
-                    case KeyPress: if (XLookupKeysym(&e.xkey, 0) == XK_Escape) ui_.escape(); break;
+                    case KeyPress:
+                    {
+                        char kb[16]; KeySym ks = 0;
+                        const int kn = XLookupString(&e.xkey, kb, sizeof kb, &ks, nullptr);
+                        if (ui_.saving()) { for (int i = 0; i < kn; ++i) ui_.key((unsigned char)kb[i]); }
+                        else if (ks == XK_Escape) ui_.escape();
+                        break;
+                    }
                     default: break;
                 }
             }

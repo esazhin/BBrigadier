@@ -5,7 +5,7 @@
 set -eu
 
 D=$(cd "$(dirname "$0")" && pwd)
-B="$D/build-linux"
+B="${BUILD_DIR:-$D/build-linux}"
 CMAKE="${CMAKE:-$([ -x /usr/bin/cmake ] && echo /usr/bin/cmake || command -v cmake)}"
 JOBS=$(nproc 2>/dev/null || echo 4)
 

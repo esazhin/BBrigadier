@@ -1,0 +1,36 @@
+diff --git a/src/detail/vst3/parameter.cpp b/src/detail/vst3/parameter.cpp
+index 56f0cca..84f3db3 100644
+--- a/src/detail/vst3/parameter.cpp
++++ b/src/detail/vst3/parameter.cpp
+@@ -140,19 +140,18 @@ Vst3Parameter *Vst3Parameter::create(uint8_t bus, uint8_t channel, uint8_t cc, V
+ 
+   v.id = id;
+ 
+-  auto name = "controller";
+-  // the long name might contain the module name
+-  // this will change when we split the module to units
+-  std::string fullname("MIDI");
+-  if (!fullname.empty())
+-  {
+-    fullname.append("/");
+-  }
+-  fullname.append("controller");
+-  if (fullname.size() >= str16BufferSize(v.title))
+-  {
+-    fullname = "controller";
+-  }
++  // BBrigadier: a name per controller ("Ch 1 CC 74") instead of "MIDI/controller" for all of them. Not kIsHidden: the SDK
++  // defines hidden as "cannot be changed from outside the plug-in", and changing them is how a host delivers controllers
++  std::string fullname = "Ch " + std::to_string(channel + 1) + " ";
++  if (cc == Vst::ControllerNumbers::kAfterTouch)
++    fullname += "Aftertouch";
++  else if (cc == Vst::ControllerNumbers::kPitchBend)
++    fullname += "Pitch Bend";
++  else if (cc == Vst::ControllerNumbers::kCtrlProgramChange)
++    fullname += "Program Change";
++  else
++    fullname += "CC " + std::to_string(cc);
++  const char *name = fullname.c_str();
+ 
+   utf8_to_utf16l(fullname.c_str(), (uint16_t *)(v.title), str16BufferSize(v.title));
+   utf8_to_utf16l(name, (uint16_t *)v.shortTitle, str16BufferSize(v.shortTitle));

@@ -1149,6 +1149,46 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             std::snprintf(b, sizeof b, "%d page params, %s", pages, a0 == a1 ? "bit-identical" : "SOUND CHANGED");
             check(a0 == a1 && hidden && pages == 2 * (E::kLaneParams - E::kPgExc) + (E::kNumParams - E::kPgFx) && rms(a0, 0, a0.size()) > 1e-4, "MPC skin pages: UI only (no sound, no automation)", b);
         }
+        {   // "changed" (the editor's *): not right after loading any factory preset, nor after a project with it is reopened; yes
+            // after one small move of any setting; no again when it is put back
+            int fresh = 0, reopened = 0, missed = 0, stuck = 0; Host h, h2;
+            for (int k = 0; k < h.e.numPrograms(); ++k)
+            {
+                h.e.setProgram(k); const std::vector<float> v = h.e.programValues(k);
+                fresh += h.e.differsFrom(v);
+                const std::vector<uint8_t> st = h.e.internalSaveState();
+                h2.e.beginStateLoad(); h2.e.internalLoadState(st.data(), st.size()); h2.e.endStateLoad();
+                reopened += h2.e.differsFrom(v);
+            }
+            h.e.setProgram(0); const std::vector<float> v = h.e.programValues(0); int n = 0;
+            for (int i = 0; i < E::kNumParams; ++i)
+            {
+                if (E::isPageParam(i) || i == E::kQuality || i == E::kSkin || (i < E::kLanes * E::kLaneParams && i % E::kLaneParams == E::kAmpOn)) continue;
+                const auto& q = h.e.param(i); const float a = h.e.getNormalised(i), step = q.kind == mpc::Param::Kind::Float ? 0.002f : 1.0f / std::max(1.0f, q.max - q.min);
+                ++n; h.e.setNormalised(i, a > 0.5f ? a - step : a + step); missed += !h.e.differsFrom(v);
+                h.e.setNormalised(i, a); stuck += h.e.differsFrom(v);
+            }
+            char b[160]; std::snprintf(b, sizeof b, "%d presets: %d changed at once, %d after reopening; %d settings: %d missed, %d stuck", h.e.numPrograms(), fresh, reopened, n, missed, stuck);
+            check(!fresh && !reopened && !missed && !stuck, "changed-preset mark", b);
+        }
+        {   // a saved preset (the editor's SAVE) is the sound that was saved: every parameter at a random value, written, read back.
+            // Under a comma locale too, if this system has one: hosts set those, and "0,5" / "0.5" once meant 0
+            const std::string path = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp") + "/bbrigadier_regress_" + std::to_string((long)std::chrono::steady_clock::now().time_since_epoch().count()) + ".preset";
+            const char* comma = nullptr;
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                if (pass) for (const char* l : { "de_DE.UTF-8", "fr_FR.UTF-8", "ru_RU.UTF-8", "de_DE.utf8", "ru_RU.utf8" }) if (!comma) comma = std::setlocale(LC_NUMERIC, l) ? l : nullptr;
+                Host h, h2; uint32_t r = 77;
+                for (int i = 0; i < E::kNumParams; ++i) { r = r * 1664525u + 1013904223u; if (!E::isPageParam(i) && i != E::kQuality && i != E::kSkin) h.e.setNormalised(i, (float)(r >> 8) / 16777216.0f); }
+                const int n = h.e.writePreset(path.c_str(), "Round trip"); presetfile::Entry en; int bad = 0;
+                const bool read = presetfile::parse(path, en); std::remove(path.c_str());
+                if (read) h2.e.loadPresetValues(h2.e.presetValues(en));
+                for (int i = 0; i < E::kNumParams; ++i) bad += std::fabs(h.e.get(i) - h2.e.get(i)) > 1e-5f * (h.e.param(i).max - h.e.param(i).min);
+                std::setlocale(LC_NUMERIC, "C");
+                char b[120]; std::snprintf(b, sizeof b, "%d values, %d differ%s%s", n, bad, pass ? ", locale " : "", pass ? (comma ? comma : "none here") : "");
+                check(read && n > 400 && bad == 0 && en.name == "Round trip", pass ? "saved preset round trip, comma locale" : "saved preset round trip", b);
+            }
+        }
         {   // BBD BLEED ends with the note: it once held its own gate open (Eugene's Night Bees whined for ever; which keys
             // depends on the sample rate). Resonator / chorus / delay modes at bleed 100 %, 20 s after a short note: silence
             int stuck = 0, runs = 0; std::string first;

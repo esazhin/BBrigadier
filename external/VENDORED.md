@@ -19,5 +19,8 @@ The three patched dependencies normally show local edits in Git. Their patches l
   `desktop/clap_entry.cpp` into Linux and Windows VST3 + CLAP via `desktop/CMakeLists.txt`.
   LOCAL PATCH: `src/wrapasvst3.h` lines 257-301 use `_iid` instead of `iid` in `DEFINE_INTERFACES` to match
   Steinberg VST3 SDK 3.8.1's `DEFINE_INTERFACES` parameter name.
+  LOCAL PATCH 2 (`patches/clap-wrapper-midi-names.patch`): `src/detail/vst3/parameter.cpp` names the VST3 MIDI controller
+  parameters "Ch 1 CC 74", "Ch 1 Pitch Bend" ... (all 2,096 were called "MIDI/controller"). They are not flagged hidden: the SDK
+  defines hidden as "cannot be changed from outside", and a host delivers controllers by changing them.
 - vst3sdk 3.8.1 (MIT): https://github.com/steinbergmedia/vst3sdk, cloned 2026-12-10 (depth 1, shallow submodules).
   Steinberg relicensed VST3 SDK 3.8+ under MIT (`external/vst3sdk/LICENSE.txt`).

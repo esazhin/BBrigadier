@@ -11,24 +11,25 @@
 #   BBrigadier-<VER>-windows-x86_64-vst3.zip   Licenses/ + README-Windows.txt + BBrigadier.vst3/
 #   BBrigadier-<VER>-mpc-sdk.zip + bbrigadier-<VER>-mpc.zip (identical) via the SDK's package.py
 #
-# NOTE: the VST3 bundles carry their own copy of Content/Presets inside
-# Contents/Resources/Content/Presets. Refresh them here if the bank changed since compilation.
+# NOTE: the VST3 bundles carry their own copy of Content/ (presets, samples, guide) in Contents/Resources.
+# It is refreshed here in case it changed since compilation.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIST="$ROOT/dist"
 mkdir -p "$DIST"
 STAGE=${STAGE:-/tmp/ebbd-dist-stage}
-VER=1.1.1
+VER=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$ROOT/plugin.json")
 SDK="$ROOT/external/mpc-sdk"
+python3 "$ROOT/tools/make_param_guide.py" --check   # the guide that ships matches the parameters
 
-# re-sync factory presets into both VST3 bundles
+# re-sync Content/ into both VST3 bundles: the whole folder, afresh (1.1.1 shipped renamed samples twice)
 for B in "$ROOT/desktop/build-linux/out/VST3/BBrigadier.vst3" \
          "$ROOT/desktop/build-win/out/VST3/BBrigadier.vst3"; do
     if [ -d "$B" ]; then
-        rm -rf "$B/Contents/Resources/Content/Presets"
-        mkdir -p "$B/Contents/Resources/Content/Presets"
-        cp -R "$ROOT/Content/Presets/." "$B/Contents/Resources/Content/Presets"
-        echo "presets synced into $B"
+        rm -rf "$B/Contents/Resources/Content"
+        cp -R "$ROOT/Content" "$B/Contents/Resources/Content"
+        [ -f "$B/Contents/Resources/moduleinfo.json" ] || { echo "no moduleinfo.json in $B: rebuild it"; exit 1; }
+        echo "content synced into $B"
     fi
 done
 

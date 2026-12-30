@@ -105,6 +105,7 @@ inline void Ui::draw(cairo_t* cr, int pixW, int pixH, bool fastResize)
         text(cr, std::string("Lane ") + (char)('A' + lane_) + " is muted \xe2\x80\x94 click LANE " + (char)('A' + lane_) + " again to unmute", W / 2.0, kTop - 6, 13, true);
     }
     if (listOpen_) drawList(cr);
+    if (saveOpen_) drawSave(cr);
 }
 
 inline void Ui::drawMeter(cairo_t* cr, double x, double ty, double w, double th, float lin, const Rgb& c)
@@ -210,6 +211,12 @@ inline void Ui::drawHeader(cairo_t* cr)
         text(cr, s, r.x + r.w / 2, r.y + 27, 16, true);
     };
     button(prevR_, "<"); button(nextR_, ">");
+    if (saveR_.w > 0)
+    {
+        button(saveR_, "");
+        cairo_set_source_rgb(cr, spMode ? 0.98 : 0.95, spMode ? 0.94 : 0.95, spMode ? 0.84 : 0.97);
+        text(cr, "SAVE", saveR_.x + saveR_.w / 2, saveR_.y + 26.5, 12.8, true);
+    }
     rrect(cr, nameR_.x, nameR_.y, nameR_.w, nameR_.h, 6);
     if (spMode)
     {
@@ -225,7 +232,7 @@ inline void Ui::drawHeader(cairo_t* cr)
         cairo_set_source_rgb(cr, 0.95, 0.95, 0.97);
     }
     {
-        const std::string pn = h_.programName(h_.program());
+        const std::string pn = (h_.presetShown ? h_.presetShown() : h_.programName(h_.program())) + (h_.presetModified && h_.presetModified() ? " *" : "");
         double fs = 14.5;
         ebui::applyUiFont(cr, true, fs);
         cairo_text_extents_t e; cairo_text_extents(cr, pn.c_str(), &e);
@@ -234,7 +241,9 @@ inline void Ui::drawHeader(cairo_t* cr)
         text(cr, pn, nameR_.x + (nameR_.w - 32.0) * 0.5, nameR_.y + 27, fs, true);
     }
     cairo_set_source_rgb(cr, spMode ? 0.66 : 0.5, spMode ? 0.62 : 0.52, spMode ? 0.54 : 0.58);
-    char b[32]; std::snprintf(b, sizeof b, "%d/%d", h_.program() + 1, h_.numPrograms());
+    char b[32];
+    if (h_.program() >= 0) std::snprintf(b, sizeof b, "%d/%d", h_.program() + 1, h_.numPrograms());
+    else std::snprintf(b, sizeof b, "-/%d", h_.numPrograms());                        // (a user preset whose file has gone)
     text(cr, b, nameR_.x + nameR_.w - 7, nameR_.y + 26, 9.8, false, 1);
 
     // < DICE > Wavestate-style randomizer button right next to Preset bar
@@ -572,6 +581,45 @@ inline void Ui::drawSourceButton(cairo_t* cr, const Rect& b, int src, double siz
     }
 }
 
+inline void Ui::drawSave(cairo_t* cr)
+{
+    const bool spMode = steampunk();
+    const Rgb gold = spMode ? Rgb{ 0.82, 0.65, 0.36 } : Rgb{ 0.93, 0.62, 0.25 };
+    cairo_set_source_rgba(cr, 0, 0, 0, 0.48); cairo_paint(cr);
+    const Rect b = saveBox();
+    rrect(cr, b.x, b.y, b.w, b.h, 8);
+    cairo_set_source_rgb(cr, spMode ? 0.11 : 0.15, spMode ? 0.135 : 0.155, spMode ? 0.14 : 0.18); cairo_fill_preserve(cr);
+    cairo_set_source_rgb(cr, gold.r, gold.g, gold.b); cairo_set_line_width(cr, 1.3); cairo_stroke(cr);
+    text(cr, "SAVE PRESET", b.x + 14, b.y + 24, 13, true, -1);
+    cairo_set_source_rgb(cr, 0.95, 0.70, 0.45);
+    text(cr, saveMsg_, b.x + b.w - 14, b.y + 24, 12.5, false, 1);
+    // the name
+    const Rect f{ b.x + 14, b.y + 34, b.w - 28, 34 };
+    rrect(cr, f.x, f.y, f.w, f.h, 5); cairo_set_source_rgb(cr, 0.05, 0.055, 0.06); cairo_fill(cr);
+    ebui::applyUiFont(cr, false, 16);
+    cairo_text_extents_t e; cairo_text_extents(cr, saveText_.c_str(), &e);
+    cairo_save(cr); cairo_rectangle(cr, f.x + 4, f.y, f.w - 8, f.h); cairo_clip(cr);
+    const double tx = f.x + 10 - std::max(0.0, e.x_advance - (f.w - 24));     // a long name: its end in view
+    if (saveFresh_) { cairo_set_source_rgba(cr, gold.r, gold.g, gold.b, 0.45); cairo_rectangle(cr, tx - 2, f.y + 6, e.x_advance + 4, f.h - 12); cairo_fill(cr); }
+    cairo_set_source_rgb(cr, 0.95, 0.94, 0.90); text(cr, saveText_, tx, f.y + 23, 16, false, -1);
+    if (!saveFresh_) { cairo_rectangle(cr, tx + e.x_advance + 1, f.y + 7, 1.6, f.h - 14); cairo_fill(cr); }
+    cairo_restore(cr);
+    // where it goes
+    std::string where = h_.userFolder();
+    ebui::applyUiFont(cr, false, 11.5);
+    for (cairo_text_extents(cr, where.c_str(), &e); e.x_advance > b.w - 28 && where.size() > 8; cairo_text_extents(cr, where.c_str(), &e)) where = "..." + where.substr(where.compare(0, 3, "...") == 0 ? 5 : 4);
+    cairo_set_source_rgb(cr, 0.62, 0.62, 0.60); text(cr, where, b.x + 14, b.y + 88, 11.5, false, -1);
+    for (const bool ok : { false, true })
+    {
+        const Rect k = saveBtn(ok);
+        rrect(cr, k.x, k.y, k.w, k.h, 5);
+        if (ok) cairo_set_source_rgb(cr, gold.r, gold.g, gold.b); else cairo_set_source_rgb(cr, 0.24, 0.25, 0.27);
+        cairo_fill(cr);
+        if (ok) cairo_set_source_rgb(cr, 0.08, 0.07, 0.05); else cairo_set_source_rgb(cr, 0.9, 0.89, 0.86);
+        text(cr, ok ? (saveReplace_ ? "REPLACE" : "SAVE") : "CANCEL", k.x + k.w / 2, k.y + 20, 13, true);
+    }
+}
+
 inline void Ui::drawList(cairo_t* cr)
 {
     const bool spMode = steampunk();
@@ -591,6 +639,15 @@ inline void Ui::drawList(cairo_t* cr)
         if (k == h_.program()) { rrect(cr, r.x + 6, y, rowW, 28, 5); cairo_set_source_rgb(cr, spMode ? 0.82 : 0.93, spMode ? 0.65 : 0.62, spMode ? 0.36 : 0.25); cairo_fill(cr); cairo_set_source_rgb(cr, 0.08, 0.07, 0.05); }
         else cairo_set_source_rgb(cr, spMode ? 0.92 : 0.88, spMode ? 0.88 : 0.89, spMode ? 0.80 : 0.92);
         text(cr, h_.programName(k), r.x + 20, y + 20, 15, k == h_.program(), -1);
+        if (h_.isUserProgram && h_.isUserProgram(k))
+        {
+            text(cr, "USER", r.x + rowW - 2, y + 19, 10, true, 1);
+            if (k > listScroll_ && !h_.isUserProgram(k - 1))
+            {
+                cairo_set_source_rgba(cr, 1, 1, 1, 0.25); cairo_set_line_width(cr, 1.0);
+                cairo_move_to(cr, r.x + 14, y - 1); cairo_line_to(cr, r.x + rowW, y - 1); cairo_stroke(cr);
+            }
+        }
     }
     if (bar)
     {

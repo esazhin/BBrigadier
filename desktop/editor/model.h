@@ -20,6 +20,14 @@ struct EditorHost
     std::function<std::string(int)> programName;
     std::function<int()> program;
     std::function<void(int)> setProgram;
+    // the user's own presets (desktop/user_presets.h): listed after the factory ones, saved with SAVE
+    std::function<bool(int)> isUserProgram;
+    std::function<std::string()> presetShown;             // the name in the header (kept when a user preset's file has gone)
+    std::function<bool()> presetModified;                // settings changed since: the name gets a "*"
+    std::function<void()> rescanPresets;
+    std::function<std::string()> suggestName;
+    std::function<std::string()> userFolder;
+    std::function<int(const std::string&, bool)> savePreset;   // (name, replace) -> 0 saved, 1 there is one already, 2 no name, 3 failed
     // modulation routings (lane-local parameter k): can it be a target, the depth of src -> k (NAN: none), set / remove
     std::function<bool(int)> mappable;
     std::function<bool(int)> diceKeeps;                   // < DICE >: the engine's rules (src/engine/dice.h)

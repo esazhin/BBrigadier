@@ -15,4 +15,5 @@ apply_if_needed() {
 
 apply_if_needed "$D/CloudSeedCore" "$D/patches/cloudseedcore-rt.patch"
 apply_if_needed "$D/clap-wrapper"  "$D/patches/clap-wrapper-vst3sdk381.patch"
+apply_if_needed "$D/clap-wrapper"  "$D/patches/clap-wrapper-midi-names.patch"
 apply_if_needed "$D/mpc-sdk" "$D/patches/mpc-sdk-build-options.patch"

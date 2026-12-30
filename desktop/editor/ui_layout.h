@@ -133,9 +133,11 @@ inline void Ui::layout()
     for (int t = 0; t < tabs(); ++t) tabR_[t] = { 176.0 + t * tabStep, 17, tabW, 42 };
     const double px = 176.0 + tabs() * tabStep + 5.0;   // 516
     prevR_ = { px, 17, 28, 42 };
-    nameR_ = { px + 31, 17, 202, 42 };
-    nextR_ = { px + 236, 17, 28, 42 };
-    diceR_ = { px + 272, 17, 104, 42 };                 // 788..892: < DICE >
+    const bool canSave = (bool)h_.savePreset;
+    nameR_ = { px + 31, 17, canSave ? 178.0 : 202.0, 42 };
+    nextR_ = { nameR_.x + nameR_.w + 3, 17, 28, 42 };
+    if (canSave) saveR_ = { nextR_.x + 34, 17, 46, 42 };
+    diceR_ = { canSave ? saveR_.x + 52 : px + 272, 17, canSave ? 80.0 : 104.0, 42 };   // .. 892: < DICE >
     double hx = 902.0;
     for (int id : f_.headerIds) { ctls_.push_back({ id, -1, Kind::Box, { hx, 10, 91, 56 }, true }); hx += 95.0; }
 }

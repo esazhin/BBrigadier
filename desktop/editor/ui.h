@@ -25,7 +25,14 @@ public:
     void mouseDrag(double x, double y);
     void mouseUp();
     void wheel(double x, double y, int dir, bool shift);
-    void escape() { listOpen_ = false; listDrag_ = false; mapSrc_ = 0; }
+    void escape() { listOpen_ = false; listDrag_ = false; mapSrc_ = 0; saveOpen_ = false; }
+    // SAVE: a small panel with a name field (key() types into it: characters, 8 backspace, 13 save, 27 cancel). A window that
+    // cannot count on getting the keys (Windows: hosts take them) sets nativeSave and asks in a dialog of its own
+    bool saving() const { return saveOpen_; }
+    void key(int c);
+    void setNativeSave(bool on) { nativeSave_ = on; }
+    bool takeSaveRequest() { const bool r = saveRequest_; saveRequest_ = false; return r; }
+    const EditorHost& host() const { return h_; }
     bool hover(double x, double y);
     void setLane(int l) { tab_ = std::clamp(l, 0, tabs() - 1); if (tab_ < f_.lanes) lane_ = tab_; }
 
@@ -138,13 +145,18 @@ private:
     {
         const int n = h_.numPrograms();
         const double y0 = nameR_.y + nameR_.h + 4;
-        return { nameR_.x, y0, nameR_.w, std::min((double)H - 16 - y0, n * kListRow + 12) };
+        return { nameR_.x, y0, std::max(nameR_.w, 262.0), std::min((double)H - 16 - y0, n * kListRow + 12) };
     }
     int listRows() const { return std::max(1, (int)((listRect().h - 12) / kListRow)); }
     int listMaxScroll() const { return std::max(0, h_.numPrograms() - listRows()); }
     bool listScrolls() const { return listMaxScroll() > 0; }
     Rect listBarRect() const { const Rect r = listRect(); return { r.x + r.w - kListBar - 4, r.y + 6, kListBar, r.h - 12 }; }
     void openList();
+    Rect saveBox() const { return { nameR_.x, nameR_.y + nameR_.h + 8, 430, 158 }; }
+    Rect saveBtn(bool ok) const { const Rect b = saveBox(); return { b.x + b.w - (ok ? 116 : 228), b.y + b.h - 42, 102, 30 }; }
+    void openSave();
+    void commitSave();
+    void drawSave(cairo_t* cr);
     void listScrollTo(double y);
     void pickFromList(double x, double y);
 
@@ -227,11 +239,13 @@ private:
     Frame f_;
     std::vector<Rect> secR_;
     std::vector<Ctl> ctls_;
-    Rect nameR_{}, prevR_{}, nextR_{}, diceR_{}, tabR_[8]{};
+    Rect nameR_{}, prevR_{}, nextR_{}, saveR_{}, diceR_{}, tabR_[8]{};
     static constexpr size_t kMaxDiceHist = 32;
     std::vector<std::vector<float>> diceHist_;
     int dicePos_ = -1;
     uint32_t diceRng_ = 0x51A7E29Du;
+    bool saveOpen_ = false, saveFresh_ = false, saveReplace_ = false, nativeSave_ = false, saveRequest_ = false;
+    std::string saveText_, saveMsg_;
     bool listOpen_ = false, fine_ = false, listDrag_ = false;
     int listScroll_ = 0;
     std::vector<int> gpage_;

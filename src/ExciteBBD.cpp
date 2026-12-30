@@ -143,6 +143,12 @@ public:
     };
     static constexpr int kLanes = 2, kVoicesPerLane = 16;
     static int laneIndex(int lane, int k) { return lane * kLaneParams + k; }
+    // preset files beyond the program list (engine/presets.h; the desktop editor's user presets)
+    std::vector<float> presetValues(const presetfile::Entry& e) const;
+    int writePreset(const char* path, const std::string& name) const;
+    void loadPresetValues(const std::vector<float>& v);
+    std::vector<float> programValues(int k) const { return k >= 0 && k < (int)programs_.size() ? programs_[(size_t)k].plainValues : std::vector<float>(); }
+    bool differsFrom(const std::vector<float>& preset) const;
     // an MPC skin page parameter (UI state: no sound reads it; DICE, routings and hosts leave it alone)
     static constexpr bool isPageParam(int index)
     {

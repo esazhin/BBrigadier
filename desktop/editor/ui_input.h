@@ -11,7 +11,14 @@ inline void Ui::mouseDown(double x, double y, int button, bool shift)
     const auto now = std::chrono::steady_clock::now();
     const bool dbl = now - lastClick_ < std::chrono::milliseconds(350) && std::fabs(x - lastX_) < 4 && std::fabs(y - lastY_) < 4;
     lastClick_ = now; lastX_ = x; lastY_ = y;
+    if (saveOpen_)
+    {
+        if (in(saveBtn(true), x, y)) commitSave();
+        else if (in(saveBtn(false), x, y) || !in(saveBox(), x, y)) saveOpen_ = false;
+        return;
+    }
     if (listOpen_) { pickFromList(x, y); return; }
+    if (h_.savePreset && in(saveR_, x, y)) { openSave(); return; }
     if (in(prevR_, x, y)) { stepProgram(-1); return; }
     if (in(nextR_, x, y)) { stepProgram(+1); return; }
     if (in(nameR_, x, y)) { openList(); return; }
@@ -158,6 +165,7 @@ inline void Ui::mouseUp()
 
 inline void Ui::wheel(double x, double y, int dir, bool shift)
 {
+    if (saveOpen_) return;
     if (listOpen_) { listScroll_ = std::clamp(listScroll_ - 3 * dir, 0, listMaxScroll()); return; }
     if (in(nameR_, x, y) || in(prevR_, x, y) || in(nextR_, x, y)) { stepProgram(-dir); return; }
     const int c = hit(x, y);
@@ -192,8 +200,36 @@ inline void Ui::stepProgram(int dir)
     h_.setProgram(((h_.program() + dir) % n + n) % n);
 }
 
+inline void Ui::openSave()
+{
+    if (nativeSave_) { saveRequest_ = true; return; }
+    saveText_ = h_.suggestName(); saveMsg_.clear();
+    saveFresh_ = true; saveReplace_ = false; saveOpen_ = true;
+}
+
+inline void Ui::commitSave()
+{
+    const int r = h_.savePreset(saveText_, saveReplace_);
+    if (r == 0) { saveOpen_ = false; return; }
+    saveReplace_ = r == 1; saveFresh_ = false;
+    saveMsg_ = r == 1 ? "There is one with this name: replace it?" : r == 2 ? "Type a name first" : "Could not write to the folder below";
+}
+
+inline void Ui::key(int c)
+{
+    if (!saveOpen_) return;
+    if (c == 27) { saveOpen_ = false; return; }
+    if (c == 13) { commitSave(); return; }
+    if (c != 8 && !UserPresets::nameChar(c)) return;
+    if (saveFresh_) saveText_.clear();                       // the suggested name is selected: typing replaces it
+    else if (c == 8 && !saveText_.empty()) saveText_.pop_back();
+    if (c != 8 && saveText_.size() < UserPresets::kMaxName) saveText_ += (char)c;
+    saveFresh_ = saveReplace_ = false; saveMsg_.clear();     // (another name: asked again)
+}
+
 inline void Ui::openList()
 {
+    if (h_.rescanPresets) h_.rescanPresets();                // files added or removed since
     listOpen_ = true; listDrag_ = false;
     listScroll_ = std::clamp(h_.program() - listRows() / 2, 0, listMaxScroll());   // the current preset in view
 }
