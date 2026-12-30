@@ -2,5 +2,6 @@
   { "id": "bbrigadier", "version": "0.9.0", "device": "MPC Live III (Gen2)", "firmware": "3.10.1", "date": "2026-12-10" },
   { "id": "bbrigadier", "version": "1.0.0", "device": "MPC Live III (Gen2)", "firmware": "3.10.1", "date": "2026-12-12" },
   { "id": "bbrigadier", "version": "1.1.0", "device": "MPC Live III (Gen2)", "firmware": "3.11", "date": "2026-12-16" },
-  { "id": "bbrigadier", "version": "1.1.1", "device": "MPC Live III (Gen2)", "firmware": "3.11", "date": "2026-12-20" }
+  { "id": "bbrigadier", "version": "1.1.1", "device": "MPC Live III (Gen2)", "firmware": "3.11", "date": "2026-12-20" },
+  { "id": "bbrigadier", "version": "1.2.0", "device": "MPC Live III (Gen2)", "firmware": "3.11", "date": "2026-12-29" }
 ]
