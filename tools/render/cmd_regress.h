@@ -11,6 +11,15 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
         auto check = [&](bool ok, const char* what, const std::string& detail) { fails += !ok; std::printf("%-4s %-52s %s\n", ok ? "ok" : "FAIL", what, detail.c_str()); };
         auto rms = [](const std::vector<float>& a, size_t s0, size_t e0) { double x = 0; for (size_t i = s0; i < e0 && i < a.size(); ++i) x += a[i] * a[i]; return std::sqrt(x / (double)std::max<size_t>(1, e0 - s0)); };
         char b[160];
+        {   // the numbers hosts store in automation do not move (frozen from 1.2: frozen_params.h says what to do)
+            Host h; const int n = (int)(sizeof kFrozenParams / sizeof *kFrozenParams);
+            int moved = 0, first = -1;
+            for (int i = 0; i < n; ++i)
+                if (i >= h.e.numParams() || h.e.param(i).id != kFrozenParams[i]) { if (first < 0) first = i; ++moved; }
+            if (moved) std::snprintf(b, sizeof b, "%d of %d moved, first %d: was %s, now %s", moved, n, first, kFrozenParams[first], first < h.e.numParams() ? h.e.param(first).id.c_str() : "gone");
+            else std::snprintf(b, sizeof b, "%d parameters, %d added since", n, h.e.numParams() - n);
+            check(moved == 0, "parameter numbers frozen at 1.2", b);
+        }
         // Drive automation crosses both cascade thresholds. Processing the
         // same input with different block boundaries must keep ADAA history.
         {
@@ -867,6 +876,19 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
                 std::snprintf(b, sizeof b, "saw C6, 100 %%, worst dB re the note:%s", each.c_str());
                 check(db(w) < -45.0, "harmonics: aliasing", b);
             }
+        }
+        {   // (2026-12-26, FM Chord Monster on the MPC) released voices stop once nobody can hear them, not at the very end of a
+            // slow exciter release; and the reverb runs until ITS OUTPUT is gone (a fixed time cut CLOUD's tail at -53 dB)
+            Host h(44100.0); h.e.setProgram(findProgram(h.e, "Init Pluck")); h.e.set(E::kEx2On, 1.0f); h.e.set(E::kEnv2Release, 1500.0f); h.e.set(E::kEnv2Sustain, 80.0f); h.e.set(E::kRelDamp, 50.0f);
+            h.e.set(E::kRvOn, 1.0f); h.e.set(E::kRvEngine, 0.0f); h.e.set(E::kRvSize, 1.0f); h.e.set(E::kRvAmt, 100.0f); h.e.reset();
+            std::vector<float> L, R; L.reserve(44100 * 25); R.reserve(44100 * 25);
+            h.run(L, R, 44100, { mpc::MidiEvent::noteOn(0, 60, 127, 0) }); h.run(L, R, 128, { mpc::MidiEvent::noteOff(0, 60, 0) });
+            double gone = 0.0; while (h.e.activeVoices() > 0 && gone < 6.0) { h.run(L, R, 441, {}); gone += 0.01; }
+            h.run(L, R, 44100 * 15, {});
+            size_t last = L.size(); while (last > 0 && std::fabs(L[last - 1]) + std::fabs(R[last - 1]) < 1e-9f) --last;
+            float end = 0.0f, pk = 0.0f; for (size_t j = 0; j < last; ++j) { const float v = std::max(std::fabs(L[j]), std::fabs(R[j])); pk = std::max(pk, v); if (j + 882 >= last) end = std::max(end, v); }
+            std::snprintf(b, sizeof b, "voices gone %.2f s after note off (release 1.5 s), the reverb ends %.1f s in at %.0f dB", gone, last / 44100.0, 20.0 * std::log10(end + 1e-12));
+            check(pk > 0.01f && gone < 2.2 && last < L.size() && end < 6e-5f, "released voices stop; the reverb's tail is not cut", b);
         }
         // SPILL (v1.2): the second body behind the loop. The note in tune and as loud as without it, each body's tones where they
         // belong, nothing thinned, silent after note off

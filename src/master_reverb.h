@@ -112,7 +112,8 @@ public:
         peak_ = pk;
     }
     float peak() const { return peak_; }
-    double tailSeconds() const { return kRooms[size_].decayS * std::exp2(4.0f * (decay_ - 0.5f)) * 1.2 + 0.5; }
+    // how long the output may stay quiet with more still to come: pre-delay + the longest line (its size x 1.5)
+    double gapSeconds() const { return 0.1 + 0.001 * (kRooms[size_].preMs + pre_ + 1.5 * kRooms[size_].lineMs); }
     static const char* sizeName(int i) { return kRooms[std::clamp(i, 0, kNumRooms - 1)].name; }
 
 private:

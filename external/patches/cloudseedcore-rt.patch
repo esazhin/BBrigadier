@@ -1,8 +1,15 @@
 diff --git a/DSP/ModulatedAllpass.h b/DSP/ModulatedAllpass.h
-index a661fa7..d2fcbfa 100644
+index a661fa7..5e7869c 100644
 --- a/DSP/ModulatedAllpass.h
 +++ b/DSP/ModulatedAllpass.h
-@@ -31,7 +31,7 @@ namespace Cloudseed
+@@ -25,13 +25,14 @@ THE SOFTWARE.
+ #include "ModulatedAllpass.h"
+ #include "Utils.h"
+ #include <cmath>
++#include <algorithm>
+ 
+ namespace Cloudseed
+ {
  	class ModulatedAllpass
  	{
  	public:
@@ -11,11 +18,85 @@ index a661fa7..d2fcbfa 100644
  		static const int ModulationUpdateRate = 8;
  
  	private:
+@@ -113,39 +114,31 @@ namespace Cloudseed
+ 
+ 		void ProcessWithMod(float* input, float* output, int sampleCount)
+ 		{
+-			for (int i = 0; i < sampleCount; i++)
++			// BBrigadier patch: in runs between two modulation updates, on local copies (the same numbers)
++			for (int i = 0; i < sampleCount;)
+ 			{
+ 				if (samplesProcessed >= ModulationUpdateRate)
+ 				{
+ 					Update();
+ 					samplesProcessed = 0;
+ 				}
+-
+-				float bufOut;
+-
+-				if (InterpolationEnabled)
++				const int run = std::min(sampleCount - i, ModulationUpdateRate - (int)samplesProcessed), end = i + run;
++				int w = index, a = w - delayA, b = w - delayB;
++				if (a < 0) a += DelayBufferSize;
++				if (b < 0) b += DelayBufferSize;
++				const float gA = InterpolationEnabled ? gainA : 1.0f, gB = InterpolationEnabled ? gainB : 0.0f, fb = Feedback;
++				for (; i < end; i++)
+ 				{
+-					int idxA = index - delayA;
+-					int idxB = index - delayB;
+-					idxA += DelayBufferSize * (idxA < 0); // modulo
+-					idxB += DelayBufferSize * (idxB < 0); // modulo
+-
+-					bufOut = delayBuffer[idxA] * gainA + delayBuffer[idxB] * gainB;
++					const float bufOut = delayBuffer[a] * gA + delayBuffer[b] * gB;
++					const float inVal = input[i] + bufOut * fb;
++					delayBuffer[w] = inVal;
++					output[i] = bufOut - inVal * fb;
++					if (++w >= DelayBufferSize) w = 0;
++					if (++a >= DelayBufferSize) a = 0;
++					if (++b >= DelayBufferSize) b = 0;
+ 				}
+-				else
+-				{
+-					int idxA = index - delayA;
+-					idxA += DelayBufferSize * (idxA < 0); // modulo
+-					bufOut = delayBuffer[idxA];
+-				}
+-
+-				auto inVal = input[i] + bufOut * Feedback;
+-				delayBuffer[index] = inVal;
+-				output[i] = bufOut - inVal * Feedback;
+-
+-				index++;
+-				if (index >= DelayBufferSize) index -= DelayBufferSize;
+-				samplesProcessed++;
++				index = w;
++				samplesProcessed += run;
+ 			}
+ 		}
+ 
+@@ -164,7 +157,7 @@ namespace Cloudseed
+ 			if (modPhase > 1)
+ 				modPhase = std::fmod(modPhase, 1.0);
+ 
+-			auto mod = std::sinf(modPhase * 2 * M_PI);
++			auto mod = Utils::SinTurns(modPhase);
+ 
+ 			if (ModAmount >= SampleDelay) // don't modulate to negative value
+ 				ModAmount = SampleDelay - 1;
 diff --git a/DSP/ModulatedDelay.h b/DSP/ModulatedDelay.h
-index 9e26984..2e7a911 100644
+index 9e26984..0d537d7 100644
 --- a/DSP/ModulatedDelay.h
 +++ b/DSP/ModulatedDelay.h
-@@ -33,7 +33,7 @@ namespace Cloudseed
+@@ -25,6 +25,7 @@ THE SOFTWARE.
+ #include "ModulatedDelay.h"
+ #include "Utils.h"
+ #include <stdint.h>
++#include <algorithm>
+ 
+ namespace Cloudseed
+ {
+@@ -33,7 +34,7 @@ namespace Cloudseed
  	private:
  
  		static const int ModulationUpdateRate = 8;
@@ -24,8 +105,57 @@ index 9e26984..2e7a911 100644
  
  		float delayBuffer[DelayBufferSize] = { 0 };
  		int writeIndex;
+@@ -71,24 +72,27 @@ namespace Cloudseed
+ 
+ 		void Process(float* input, float* output, int bufSize)
+ 		{
+-			for (int i = 0; i < bufSize; i++)
++			// BBrigadier patch: in runs between two modulation updates, on local copies (the same numbers)
++			for (int i = 0; i < bufSize;)
+ 			{
+ 				if (samplesProcessed >= ModulationUpdateRate)
+ 				{
+ 					Update();
+ 					samplesProcessed = 0;
+ 				}
+-
+-				delayBuffer[writeIndex] = input[i];
+-				output[i] = delayBuffer[readIndexA] * gainA + delayBuffer[readIndexB] * gainB;
+-
+-				writeIndex++;
+-				readIndexA++;
+-				readIndexB++;
+-				if (writeIndex >= DelayBufferSize) writeIndex -= DelayBufferSize;
+-				if (readIndexA >= DelayBufferSize) readIndexA -= DelayBufferSize;
+-				if (readIndexB >= DelayBufferSize) readIndexB -= DelayBufferSize;
+-				samplesProcessed++;
++				const int run = std::min(bufSize - i, ModulationUpdateRate - (int)samplesProcessed), end = i + run;
++				int w = writeIndex, a = readIndexA, b = readIndexB;
++				const float gA = gainA, gB = gainB;
++				for (; i < end; i++)
++				{
++					delayBuffer[w] = input[i];
++					output[i] = delayBuffer[a] * gA + delayBuffer[b] * gB;
++					if (++w >= DelayBufferSize) w = 0;
++					if (++a >= DelayBufferSize) a = 0;
++					if (++b >= DelayBufferSize) b = 0;
++				}
++				writeIndex = w; readIndexA = a; readIndexB = b;
++				samplesProcessed += run;
+ 			}
+ 		}
+ 
+@@ -105,7 +109,7 @@ namespace Cloudseed
+ 			if (modPhase > 1)
+ 				modPhase = std::fmod(modPhase, 1.0);
+ 
+-			auto mod = std::sinf(modPhase * 2 * M_PI);
++			auto mod = Utils::SinTurns(modPhase);
+ 			auto totalDelay = SampleDelay + ModAmount * mod;
+ 
+ 			auto delayA = (int)totalDelay;
 diff --git a/DSP/MultitapDelay.h b/DSP/MultitapDelay.h
-index 982bc6b..d2f0e56 100644
+index 982bc6b..43ad5a1 100644
 --- a/DSP/MultitapDelay.h
 +++ b/DSP/MultitapDelay.h
 @@ -35,7 +35,7 @@ namespace Cloudseed
@@ -37,6 +167,89 @@ index 982bc6b..d2f0e56 100644
  
  	private:
  		float delayBuffer[DelayBufferSize] = { 0 };
+@@ -43,6 +43,10 @@ namespace Cloudseed
+ 		float tapGains[MaxTaps] = { 0 };
+ 		float tapPosition[MaxTaps] = { 0 };
+ 
++		int tapOffset[MaxTaps] = { 0 };      // (BBrigadier patch: see Process)
++		float tapGainNow[MaxTaps] = { 0 };
++		bool dirty = true;
++
+ 		std::vector<float> seedValues;
+ 
+ 		int writeIdx;
+@@ -94,31 +98,31 @@ namespace Cloudseed
+ 		void SetTapDecay(float tapDecay)
+ 		{
+ 			decay = tapDecay;
++			dirty = true;
+ 		}
+ 
+ 		void Process(float* input, float* output, int bufSize)
+ 		{
+-			float lengthScaler = lengthSamples / (float)count;
+-			float totalGain = 3.0 / std::sqrtf(1 + count);
+-			totalGain *= (1 + decay * 2);
+-
++			// BBrigadier patch: each tap's place and gain are worked out when a setting moves, not (with an expf) for every
++			// tap on every sample; and one tap runs over the whole block at a time
++			if (dirty) UpdateTaps();
++			for (int i = 0; i < bufSize; i++)
++				delayBuffer[(writeIdx + i) % DelayBufferSize] = input[i];
+ 			for (int i = 0; i < bufSize; i++)
+-			{
+-				delayBuffer[writeIdx] = input[i];
+ 				output[i] = 0;
+ 
+-				for (int j = 0; j < count; j++)
+-				{
+-					float offset = tapPosition[j] * lengthScaler;
+-					float decayEffective = std::expf(-offset / lengthSamples * 3.3) * decay + (1-decay);
+-					int readIdx = writeIdx - (int)offset;
+-					if (readIdx < 0) readIdx += DelayBufferSize;
+-
+-					output[i] += delayBuffer[readIdx] * tapGains[j] * decayEffective * totalGain;
+-				}
+-
+-				writeIdx = (writeIdx + 1) % DelayBufferSize;
++			for (int j = 0; j < count; j++)
++			{
++				int readIdx = writeIdx - tapOffset[j];
++				if (readIdx < 0) readIdx += DelayBufferSize;
++				const float g = tapGainNow[j];
++				const int first = DelayBufferSize - readIdx < bufSize ? DelayBufferSize - readIdx : bufSize;
++				const float* src = delayBuffer + readIdx;
++				for (int i = 0; i < first; i++) output[i] += src[i] * g;
++				for (int i = first; i < bufSize; i++) output[i] += delayBuffer[i - first] * g;
+ 			}
++
++			writeIdx = (writeIdx + bufSize) % DelayBufferSize;
+ 		}
+ 
+ 		void ClearBuffers()
+@@ -128,8 +132,22 @@ namespace Cloudseed
+ 
+ 
+ 	private:
++		void UpdateTaps()
++		{
++			const float lengthScaler = lengthSamples / (float)count;
++			const float totalGain = (float)(3.0 / std::sqrt((float)(1 + count))) * (1 + decay * 2);
++			for (int j = 0; j < count; j++)
++			{
++				const float offset = tapPosition[j] * lengthScaler;
++				tapOffset[j] = (int)offset;
++				tapGainNow[j] = tapGains[j] * ((float)std::exp(-offset / lengthSamples * 3.3) * decay + (1 - decay)) * totalGain;
++			}
++			dirty = false;
++		}
++
+ 		void Update()
+ 		{
++			dirty = true;
+ 			int s = 0;
+ 			auto rand = [&]() {return seedValues[s++]; };
+ 
 diff --git a/DSP/ReverbChannel.h b/DSP/ReverbChannel.h
 index 570d78b..5cb6256 100644
 --- a/DSP/ReverbChannel.h
@@ -69,3 +282,23 @@ index 570d78b..5cb6256 100644
  
  			for (int i = 0; i < TotalLineCount; i++)
  			{
+diff --git a/DSP/Utils.h b/DSP/Utils.h
+index 97ad74e..2e2167f 100644
+--- a/DSP/Utils.h
++++ b/DSP/Utils.h
+@@ -59,6 +59,15 @@ namespace Cloudseed
+                 target[i] += source[i] * gain;
+         }
+ 
++        // BBrigadier patch: sin(2 pi x), x in 0..1, within 4e-6 (the modulation LFOs: ~15 sinf per sample before)
++        inline float SinTurns(float x)
++        {
++            x = 0.5f - x;                                  // sin(2 pi x) = sin(2 pi (0.5 - x))
++            if (x > 0.25f) x = 0.5f - x; else if (x < -0.25f) x = -0.5f - x;
++            const float w = 6.2831853f * x, z = w * w;
++            return w * (1.0f - z * (1.0f / 6.0f - z * (1.0f / 120.0f - z * (1.0f / 5040.0f - z * (1.0f / 362880.0f)))));
++        }
++
+         inline float DB2Gainf(float input)
+         {
+             //return std::pow(10.0f, input / 20.0f);

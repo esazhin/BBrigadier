@@ -9,6 +9,10 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
 
 ## Rules
 - Parameters are APPEND-ONLY once anything is shared (ids and order). Index 0 gets wiggled by the MPC host.
+- PARAMETER NUMBERS ARE FROZEN FROM 1.2 (Eugene 2026-12-29: 1.1.x automation may break once, never again). CLAP / VST3 id = engine
+  index, so "appended" LANE params moved lane B + the globals in 1.0, 1.1 and 1.2. `regress` compares with tools/render/frozen_params.h
+  (never edit it to pass; regenerate only before 1.2 ships). After 1.2: new params after the last global, or a CLAP id of their own.
+  PRESET has the fixed id 100000 (clap_play checks). OPEN: whether MPC projects store automation by index (test on the Live III).
 - Licence (Eugene 2026-12-08, as Sixteen04): GPL code (Surge sst filters) is allowed on both builds behind a QUALITY
   ECO / HQ switch; a release with it ships GPL-3.0 binaries (source MIT). The SDK is MIT + clean-room VST2 ABI.
 - `src/bbd.h` is a port of jpcima/bbd-delay-experimental (BSL-1.0): keep LICENSE-bbd.txt alongside.
@@ -577,3 +581,13 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
 - PRESETS 49 FM Chord Monster, 50 Reese Bass (his, from Bitwig). 49: his file has MASTER 0 and clips; here both Level Outs are 8 dB lower
   (peak 2.05 -> 1.09 hard two-handed, tone within 0.3 dB). Tests load a preset by its display name or .mdpreset, NEVER a .preset path
   (findProgram falls back to Init Pluck without a word).
+- CPU (2026-12-26, Eugene: FM Chord Monster 60 % on the MPC, "20 % for playing out reverb tail - something is fishy here"; he was right):
+  * CLOUD ran an expf per tap per sample (~100 per sample) and a sinf per allpass every 8 samples: now per setting / a polynomial, in
+    blocks (external/patches/cloudseedcore-rt.patch, regenerate it with `git -C external/CloudSeedCore diff`). Half the cost on the desktop.
+  * Released cards waited for the exciter envelopes' very end (-100 dB, 2.5 x the time shown). Now: envelope past -40 dB and the card
+    below -80 dB, or -94 dB in the mix (LEVEL OUT counts).
+  * The reverb stopped a FIXED time after its input: CLOUD's tail was cut at -53 dB (Belle's Keys). Now it follows its own output.
+  * HARMONICS / SPILL / FM: ~8 % less in total (4 tones at once in SIMD, filters reset only past 0.2 ct, Bessel table, an oscillator fully covered
+    by FM or SAMPLE is skipped).
+  * Measuring: desktop time is noisy and flatters libm and memory use; count cycles (perf_event_open) and trust the device log
+    (excitebbd-cpu.txt; "cards 0" lines show the effects alone). MPC per card ~3.4 % for this preset.

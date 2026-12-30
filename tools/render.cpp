@@ -27,6 +27,7 @@ constexpr int kNotMine = -12345;            // a command group: not one of its c
 #include "render/cmd_voice.h"
 #include "render/cmd_filter_unison.h"
 #include "render/cmd_delay.h"
+#include "render/frozen_params.h"
 #include "render/cmd_regress.h"
 #include "render/cmd_osc.h"
 #include "render/cmd_stress.h"

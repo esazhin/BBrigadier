@@ -52,10 +52,14 @@ int main(int argc, char** argv)
     auto* rc = (const clap_plugin_remote_controls_t*)p->get_extension(p, CLAP_EXT_REMOTE_CONTROLS);
     const uint32_t np = params->count(p);
     std::printf("%u params:\n", np);
-    int presetId = -1, textDiffs = 0;
+    int presetId = -1, textDiffs = 0, idFails = 0;
+    std::vector<clap_id> ids(np);
     for (uint32_t i = 0; i < np; ++i)
     {
         clap_param_info_t info; params->get_info(p, i, &info);
+        ids[i] = info.id;
+        // frozen from 1.2: id = the engine index (regress guards those), PRESET its own
+        idFails += info.id != (std::strcmp(info.name, "Preset") ? i : 100000u);
         double v; params->get_value(p, info.id, &v);
         char txt[64]; params->value_to_text(p, info.id, v, txt, sizeof txt);
         double back = -1; const bool ok = params->text_to_value(p, info.id, txt, &back);
@@ -143,7 +147,7 @@ int main(int argc, char** argv)
         auto* b = static_cast<Buf*>(s->ctx); auto* c = static_cast<const uint8_t*>(data); b->d.insert(b->d.end(), c, c + n); return (int64_t)n; } };
     state->save(p, &os);
     std::vector<double> before(np);
-    for (uint32_t i = 0; i < np; ++i) params->get_value(p, i, &before[i]);
+    for (uint32_t i = 0; i < np; ++i) params->get_value(p, ids[i], &before[i]);
     const clap_plugin_t* q = fac->create_plugin(fac, &g_host, d->id); q->init(q);
     auto* qs = (const clap_plugin_state_t*)q->get_extension(q, CLAP_EXT_STATE);
     auto* qp = (const clap_plugin_params_t*)q->get_extension(q, CLAP_EXT_PARAMS);
@@ -152,12 +156,13 @@ int main(int argc, char** argv)
         std::memcpy(data, b->d.data() + b->pos, k); b->pos += k; return (int64_t)k; } };
     const bool loaded = qs->load(q, &is);
     int diff = 0;
-    for (uint32_t i = 0; i < np; ++i) { double v; qp->get_value(q, i, &v); if (std::fabs(v - before[i]) > 1e-6) ++diff; }
+    for (uint32_t i = 0; i < np; ++i) { double v = 0; qp->get_value(q, ids[i], &v); if (std::fabs(v - before[i]) > 1e-6) ++diff; }
     std::printf("state: %zu bytes, load %s, %d params differ after the round trip\n", buf.d.size(), loaded ? "ok" : "FAILED", diff);
     q->destroy(q);
 
     p->stop_processing(p); p->deactivate(p); p->destroy(p); entry->deinit();
-    const bool failed = !loaded || diff > 0 || textDiffs > 0;
+    const bool failed = !loaded || diff > 0 || textDiffs > 0 || idFails > 0;
+    std::printf("%s: %d parameter ids differ from the frozen numbering\n", idFails ? "FAIL" : "ids ok", idFails);
     if (textDiffs) std::printf("FAIL: %d parameters' text does not round-trip\n", textDiffs);
 
     FILE* f = std::fopen(argv[3], "wb");

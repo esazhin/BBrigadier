@@ -668,13 +668,14 @@ private:
             if (!e.on || w <= 0.0f) { envLevel_[k] = env_[k].process(); flt_[k].envStep(); continue; }
             // (a silent envelope gives 0 x the oscillator: it only keeps its phase - the same sound, bit for bit)
             float vco = 0.0f;
-            if (!env_[k].silent()) vco = osc_[k].process(e.shape, e.warp, e.sync, e.fold); else osc_[k].skip();
+            const bool heard = !env_[k].silent(), covered = s.fm[k].mix >= 1.0f || s.smp[k].mix >= 1.0f;   // (covered: FM / SAMPLE at 100 % replace it)
+            if (heard && !covered) vco = osc_[k].process(e.shape, e.warp, e.sync, e.fold); else osc_[k].skip();
             nPh_[k] += e.nrate / (float)sr_;
             if (nPh_[k] >= 1.0f) { nPh_[k] -= std::floor(nPh_[k]); nHold_[k] = rng_.nextBipolar(); }
             float src = (1.0f - e.noise) * vco + e.noise * nHold_[k] * 1.2f;
             // SAMPLE: crossfades the oscillator / noise out (100 % = the file alone), before EXT IN, the envelope and filter
             if (s.smp[k].mix > 0.0f) src += s.smp[k].mix * (smp_[k].tick() - src);
-            if (s.fm[k].mix > 0.0f) src += s.fm[k].mix * (fmOsc_[k].tick() - src);   // FM: crossfades them out the same way
+            if (s.fm[k].mix > 0.0f) { if (heard) src += s.fm[k].mix * (fmOsc_[k].tick() - src); else fmOsc_[k].skip(); }   // FM: crossfades them out the same way
             // EXT IN: up to 50 % the audio input is added (full level at 50 %); from there the oscillator / noise fade
             // out instead, so 100 % = the input alone
             if (k == 0 && s.ext > 0.0f) src = src * std::min(1.0f, 2.0f - 2.0f * s.ext) + extIn * std::min(1.0f, 2.0f * s.ext);
@@ -778,9 +779,13 @@ private:
         // hide a tail. Sparse grains can have silent gaps, so retain their old rule.
         if (!gate_)
         {
-            const bool quiet = std::fabs(out) < 1e-4f && std::fabs(o) < 1e-4f &&
+            // Quiet = -80 dB of the card, or -94 dB in the mix (a lane turned far down by LEVEL OUT kept cards running that
+            // nobody could hear). The exciters' releases only have to be past the time shown (-40 dB): waiting for their
+            // very end (-100 dB, 2.5 x that time) held silent cards for a second and more (Eugene 2026-12-26)
+            const float lim = std::clamp(2e-5f / std::max(1e-6f, std::max(gL_, gR_)), 1e-4f, 1e-3f);
+            const bool quiet = std::fabs(out) < lim && std::fabs(o) < lim &&
                                s.gr[0].mix <= 0.0f && s.gr[1].mix <= 0.0f &&
-                               !env_[0].active() && !env_[1].active();
+                               envLevel_[0] < 0.01f && envLevel_[1] < 0.01f;
             quietSamples_ = quiet ? quietSamples_ + 1 : 0;
         }
         return o;

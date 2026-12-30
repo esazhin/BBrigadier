@@ -127,7 +127,9 @@ struct Plug
     const clap_host_t* host = nullptr;
     const clap_host_params_t* hostParams = nullptr;
     std::unique_ptr<Engine> eng;
-    int nParams = 0;                     // engine parameters; id nParams = PRESET
+    int nParams = 0;                     // engine parameters: CLAP id = engine index (frozen from 1.2: tools/render/frozen_params.h)
+    static constexpr int kPresetId = 100000;   // PRESET: an id of its own, so that new parameters never move it
+    bool validId(clap_id id) const { return id < (clap_id)nParams || id == (clap_id)kPresetId; }
     std::vector<mpc::MidiEvent> midi;
     std::vector<float> inCopy;                         // sized in activate (no allocation while processing)
     std::atomic<int> pendingProgram{ -1 };
@@ -182,7 +184,7 @@ struct Plug
     double toHost(int i) const { return isFloat(i) ? (double)eng->getNormalised(i) : (double)eng->get(i); }
     void fromHost(int i, double v)
     {
-        if (i == nParams)
+        if (i == kPresetId)
         {   // PRESET: only a change loads one (hosts re-send automation values; re-loading would wipe the edits)
             const int pr = (int)std::lround(v);
             if (pr == program.load()) return;
@@ -338,6 +340,7 @@ bool parInfo(const clap_plugin_t* p, uint32_t index, clap_param_info_t* info)
     info->id = index;
     if ((int)index == s->nParams)
     {
+        info->id = Plug::kPresetId;
         info->flags = CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM | CLAP_PARAM_IS_AUTOMATABLE;
         std::snprintf(info->name, sizeof info->name, "Preset");
         std::snprintf(info->module, sizeof info->module, "Preset");
@@ -361,13 +364,13 @@ bool parInfo(const clap_plugin_t* p, uint32_t index, clap_param_info_t* info)
 bool parValue(const clap_plugin_t* p, clap_id id, double* v)
 {
     Plug* s = Plug::of(p);
-    if ((int)id == s->nParams) { *v = s->program; return true; }
-    if ((int)id > s->nParams) return false;
+    if ((int)id == Plug::kPresetId) { *v = s->program; return true; }
+    if (!s->validId(id)) return false;
     *v = s->toHost((int)id); return true;
 }
 std::string textOf(Plug* s, int id, double v)
 {
-    if (id == s->nParams) return s->eng->programName((int)std::lround(v));
+    if (id == Plug::kPresetId) return s->eng->programName((int)std::lround(v));
     const mpc::Param& q = s->eng->param(id);
     const float plain = q.kind == mpc::Param::Kind::Float ? q.toPlain((float)v) : (float)v;
     std::string t;
@@ -377,15 +380,15 @@ std::string textOf(Plug* s, int id, double v)
 bool parToText(const clap_plugin_t* p, clap_id id, double v, char* out, uint32_t size)
 {
     Plug* s = Plug::of(p);
-    if ((int)id > s->nParams) return false;
+    if (!s->validId(id)) return false;
     std::snprintf(out, size, "%s", textOf(s, (int)id, v).c_str());
     return true;
 }
 bool parFromText(const clap_plugin_t* p, clap_id id, const char* text, double* v)
 {
     Plug* s = Plug::of(p);
-    if ((int)id > s->nParams) return false;
-    if ((int)id == s->nParams)
+    if (!s->validId(id)) return false;
+    if ((int)id == Plug::kPresetId)
     {
         for (int k = 0; k < s->eng->numPrograms(); ++k) if (std::strcmp(text, s->eng->programName(k)) == 0) { *v = k; return true; }
         return false;

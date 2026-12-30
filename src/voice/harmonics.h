@@ -31,7 +31,7 @@ public:
     {
         sr_ = sr;
         size_t n = 1024; while ((double)n < 0.25 * sr) n <<= 1;          // 1.8 periods of the lowest note (8.2 Hz)
-        buf_.assign(n, 0.0f); mask_ = (int)n - 1;
+        buf_.assign(n, 0.0f); mask_ = (int)n - 1; fc_ = lpc_ = 0.0;
         lp_.setSampleRate(sr); mixStep_ = (float)(1.0 / (0.005 * sr));
         reset();
     }
@@ -61,17 +61,22 @@ public:
         const double r = kHarmRatios[r_];
         const bool fast = r_ > 4;
         const float idxT = (float)(topIndex(f0, r_) * h * h) * depth;
+        inv_ = 1.0 / per_; invStep_ = (1.0 / per - inv_) / 16.0;           // (turns per sample: no division per sample)
         perStep_ = (per - per_) / 16.0; idxStep_ = (idxT - idx_) / 16.0f;
         const bool ready = fresh_ || (double)fill_ > 1.85 * per;          // switched on in the middle of a note: once the history is full
         mixT_ = r_ == want_ && ready ? std::min(1.0f, 10.0f * h) * amt : 0.0f;
-        lp_.set((float)std::max(2.5 * f0, (fast ? 0.32 : 0.45) * sr_ / (1.0 + std::max(idx_, idxT) * r)), 0.0f);
+        // (filters are set anew only once they are 0.2 ct off: the drift moves the note all the time)
+        const double lpc = std::max(2.5 * f0, (fast ? 0.32 : 0.45) * sr_ / (1.0 + std::max(idx_, idxT) * r));
+        if (std::fabs(lpc - lpc_) > 1e-4 * lpc_) { lpc_ = lpc; lp_.set((float)lpc, 0.0f); }
+        if (std::fabs(f0 - fc_) > 1e-4 * fc_)
         {
+            fc_ = f0;
             const double K = std::tan(M_PI * std::min(kOwn * f0, 0.45 * sr_) / sr_);
             static constexpr double q[2] = { 0.54119610, 1.3065630 };
             for (int j = 0; j < 2; ++j) { const double n = 1.0 / (1.0 + K / q[j] + K * K); own_[j].b0 = (float)(K * K * n); own_[j].a1 = (float)(2.0 * (K * K - 1.0) * n); own_[j].a2 = (float)((1.0 - K / q[j] + K * K) * n); }
+            const double w = 2.0 * M_PI * std::min(f0, 0.45 * sr_) / sr_, al = std::sin(w) / 3.0;   // notch, Q 1.5
+            n0_ = (float)(1.0 / (1.0 + al)); n1_ = (float)(-2.0 * std::cos(w) / (1.0 + al)); n2_ = (float)((1.0 - al) / (1.0 + al));
         }
-        const double w = 2.0 * M_PI * std::min(f0, 0.45 * sr_) / sr_, al = std::sin(w) / 3.0;   // notch, Q 1.5
-        n0_ = (float)(1.0 / (1.0 + al)); n1_ = (float)(-2.0 * std::cos(w) / (1.0 + al)); n2_ = (float)((1.0 - al) / (1.0 + al));
         lockK_ = (float)(1.0 / std::max(1.0 * per, 0.004 * sr_));         // (two poles)
         // the ring's phase against the carrier, unwrapped (RATIO 0.5 needs whole turns), moved over the next 16 samples
         float d = 0.0f;
@@ -89,9 +94,9 @@ public:
     float tick(float y)
     {
         w_ = (w_ + 1) & mask_; buf_[(size_t)w_] = own(lp_.process(y, mpc::dsp::SVF::Mode::Lowpass)); if (fill_ <= mask_) ++fill_;
-        per_ += perStep_; idx_ += idxStep_; ph_ += phStep_;
-        car_ += 1.0 / per_; if (car_ >= 2.0) car_ -= 2.0;
-        op_ += kHarmRatios[r_] / per_; if (op_ >= 1.0) op_ -= std::floor(op_);   // its own phase: 1.41 x a wrapped carrier would jump
+        per_ += perStep_; inv_ += invStep_; idx_ += idxStep_; ph_ += phStep_;
+        car_ += inv_; if (car_ >= 2.0) car_ -= 2.0;
+        op_ += kHarmRatios[r_] * inv_; if (op_ >= 1.0) op_ -= std::floor(op_);   // its own phase: 1.41 x a wrapped carrier would jump
         const float c = (float)car_;
         const float rest = at(per_);
         i_ += lockK_ * (rest * mpc::dsp::WavetableSine::lookup(c) - i_);
@@ -114,7 +119,7 @@ private:
     }
     static constexpr double kOwn = 1.6;                       // x the note
     struct Own { float b0 = 1, a1 = 0, a2 = 0, z1 = 0, z2 = 0; } own_[2];
-    void clearState() { lp_.reset(); for (auto& b : own_) b.z1 = b.z2 = 0.0f; lockN_ = 0; i_ = q_ = i2_ = q2_ = s1_ = s2_ = mix_ = mixT_ = 0.0f; ph_ = phStep_ = idxStep_ = 0.0f; car_ = op_ = perStep_ = 0.0; }
+    void clearState() { lp_.reset(); for (auto& b : own_) b.z1 = b.z2 = 0.0f; lockN_ = 0; i_ = q_ = i2_ = q2_ = s1_ = s2_ = mix_ = mixT_ = 0.0f; ph_ = phStep_ = idxStep_ = 0.0f; car_ = op_ = perStep_ = invStep_ = 0.0; }
     float at(double d) const
     {
         const int k = (int)d;
@@ -124,7 +129,7 @@ private:
     }
     std::vector<float> buf_;
     mpc::dsp::SVF lp_;
-    double sr_ = 48000.0, per_ = 100.0, perStep_ = 0.0, car_ = 0.0, op_ = 0.0;
+    double sr_ = 48000.0, per_ = 100.0, perStep_ = 0.0, car_ = 0.0, op_ = 0.0, inv_ = 0.01, invStep_ = 0.0, fc_ = 0.0, lpc_ = 0.0;   // fc_, lpc_: what the filters are set for
     int mask_ = 0, w_ = 0, fill_ = 0, r_ = 1, want_ = 1;
     int lockN_ = 0;
     bool on_ = false, fresh_ = true;

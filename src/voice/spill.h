@@ -14,9 +14,32 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <vector>
 
 namespace excite {
+
+// four floats at once (GCC / clang vectors: SSE and NEON): SPILL's four tones
+typedef float F4 __attribute__((vector_size(16)));
+typedef int32_t I4 __attribute__((vector_size(16)));
+inline F4 load4(const float* p) { F4 v; std::memcpy(&v, p, 16); return v; }
+inline void store4(float* p, F4 v) { std::memcpy(p, &v, 16); }
+inline F4 rsqrt4(F4 x)                                       // 1 / sqrt(x), x > 0: within 3e-7
+{
+    I4 i; std::memcpy(&i, &x, 16); i = 0x5f3759df - (i >> 1);
+    F4 y; std::memcpy(&y, &i, 16);
+    const F4 h = 0.5f * x;
+    y = y * (1.5f - h * y * y); y = y * (1.5f - h * y * y); return y * (1.5f - h * y * y);
+}
+inline void sincos4(F4 w, F4& s, F4& c)                      // w in 0..pi: series at w / 4, doubled twice
+{
+    const F4 x = 0.25f * w, z = x * x;
+    s = x * (1.0f - z * (1.0f / 6.0f - z * (1.0f / 120.0f - z * (1.0f / 5040.0f - z * (1.0f / 362880.0f)))));
+    F4 v = z * (0.5f - z * (1.0f / 24.0f - z * (1.0f / 720.0f - z * (1.0f / 40320.0f))));      // 1 - cos
+    for (int k = 0; k < 2; ++k) { const F4 s2 = 2.0f * s * (1.0f - v); v = 2.0f * s * s; s = s2; }
+    c = 1.0f - v;
+}
 
 class Spill
 {
@@ -26,7 +49,7 @@ public:
 
     void prepare(double sr)
     {
-        sr_ = sr;
+        sr_ = sr; fc_ = 0.0;
         const double longest = 0.38 * tab().stretch[kBodies - 1] * sr / kLowest + 4.0;
         n_ = 256; while (n_ < longest) n_ <<= 1;
         for (auto& s : slot_) s.mem.assign((size_t)(4 * n_), 0.0f);
@@ -79,11 +102,13 @@ public:
             tune(s, f0, s.snap || jump_);
             s.snap = false;
         }
+        fresh_ = jump_ = false;
+        if (std::fabs(f0 - fc_) <= 1e-4 * fc_) return;       // (the drift moves f0 all the time: a filter 0.2 ct off is the same filter)
+        fc_ = f0;
         const double w = 2.0 * M_PI * std::min(f0, 0.45 * sr_) / sr_, al = std::sin(w) / 3.0;      // the notch, Q 1.5
         n0_ = (float)(1.0 / (1.0 + al)); n1_ = (float)(-2.0 * std::cos(w) / (1.0 + al)); n2_ = (float)((1.0 - al) / (1.0 + al));
         ke_ = (float)(1.0 - std::exp(-1.0 / (sr_ * std::max(0.006, 1.2 / f0))));
         kd_ = (float)(1.0 - std::exp(-2.0 * M_PI * std::min(40.0, 0.1 * f0) / sr_));
-        fresh_ = jump_ = false;
     }
     // what is added to the voice x
     float tick(float x)
@@ -98,26 +123,25 @@ public:
             const float c = s.combG * (s.body == 0 ? single(s, x) : folded(s, x));
             const float q = n0_ * c + s.z1; s.z1 = n1_ * (c - q) + s.z2; s.z2 = n0_ * c - n2_ * q;
             float t = 0.0f;
-            for (int i = 0; i < kTones; ++i)
-            {
-                const float co = s.co[i] * s.rc[i] - s.si[i] * s.rs[i], si = s.si[i] * s.rc[i] + s.co[i] * s.rs[i];
-                s.co[i] = co; s.si[i] = si;
-            }
+            const F4 rc = load4(s.rc), rs = load4(s.rs), c0 = load4(s.co), s0 = load4(s.si), co = c0 * rc - s0 * rs, si = s0 * rc + c0 * rs;
+            store4(s.co, co); store4(s.si, si);
+            F4 tv;
             if (s.body == 0)
-                for (int i = 0; i < kTones; ++i)
-                {   // in step with the harmonic that is there
-                    i1_[i] += kd_ * (2.0f * x * s.co[i] - i1_[i]); q1_[i] += kd_ * (2.0f * x * s.si[i] - q1_[i]);
-                    i2_[i] += kd_ * (i1_[i] - i2_[i]); q2_[i] += kd_ * (q1_[i] - q2_[i]);
-                    const float A = i2_[i] + 0.03f * env, B = q2_[i];
-                    // (its direction eased twice over ~4 ms: a harmonic fading through nothing comes back turned round, and
-                    // the tone jumped with it - a click, Eugene's FM Chord Monster)
-                    const float n = 1.0f / std::sqrt(A * A + B * B + 1e-12f);
-                    u1_[i] += kp_ * (A * n - u1_[i]); v1_[i] += kp_ * (B * n - v1_[i]);
-                    u2_[i] += kp_ * (u1_[i] - u2_[i]); v2_[i] += kp_ * (v1_[i] - v2_[i]);
-                    t += s.g[i] * (u2_[i] * s.co[i] + v2_[i] * s.si[i]);
-                }
-            else
-                for (int i = 0; i < kTones; ++i) t += s.g[i] * s.si[i];
+            {   // in step with the harmonic that is there
+                F4 i1 = load4(i1_), q1 = load4(q1_), i2 = load4(i2_), q2 = load4(q2_), u1 = load4(u1_), v1 = load4(v1_), u2 = load4(u2_), v2 = load4(v2_);
+                i1 += kd_ * (2.0f * x * co - i1); q1 += kd_ * (2.0f * x * si - q1);
+                i2 += kd_ * (i1 - i2); q2 += kd_ * (q1 - q2);
+                const F4 A = i2 + 0.03f * env, B = q2;
+                // (its direction eased twice over ~4 ms: a harmonic fading through nothing comes back turned round, and
+                // the tone jumped with it - a click, Eugene's FM Chord Monster)
+                const F4 n = rsqrt4(A * A + B * B + 1e-12f);
+                u1 += kp_ * (A * n - u1); v1 += kp_ * (B * n - v1);
+                u2 += kp_ * (u1 - u2); v2 += kp_ * (v1 - v2);
+                store4(i1_, i1); store4(q1_, q1); store4(i2_, i2); store4(q2_, q2); store4(u1_, u1); store4(v1_, v1); store4(u2_, u2); store4(v2_, v2);
+                tv = load4(s.g) * (u2 * co + v2 * si);
+            }
+            else tv = load4(s.g) * si;
+            t = tv[0] + tv[1] + tv[2] + tv[3];
             o += s.amp * (1.4f * q + 1.3f * env * t);
         }
         return o;
@@ -197,14 +221,16 @@ private:
         s.s = (float)std::sin(kFold[b]);
         s.combG = (float)std::clamp(shortest - 2.0, 0.0, 1.0);   // (a piece under 3 samples cannot be in tune: tones only)
         static constexpr float gOdd[kTones] = { .46f, .34f, .25f, .18f }, gMetal[kTones] = { .47f, .34f, .22f, .14f };
+        float w[kTones];
         for (int i = 0; i < kTones; ++i)
         {
-            const double f = f0 * t.ratio[b][i], w = 2.0 * M_PI * f / sr_;
+            const double f = f0 * t.ratio[b][i];
             s.g[i] = (b ? gMetal[i] : gOdd[i]) * (float)std::clamp((14000.0 - f) / 6000.0, 0.0, 1.0);
-            s.rc[i] = (float)std::cos(w); s.rs[i] = (float)std::sin(w);
+            w[i] = (float)(2.0 * M_PI * std::min(f, 0.5 * sr_) / sr_);   // (silent up there)
             const float m = 1.5f - 0.5f * (s.co[i] * s.co[i] + s.si[i] * s.si[i]);      // (the rotors stay on the circle)
             s.co[i] *= m; s.si[i] *= m;
         }
+        F4 rs, rc; sincos4(load4(w), rs, rc); store4(s.rs, rs); store4(s.rc, rc);
     }
     float read(const Slot& s, int line) const                // Hermite
     {
@@ -233,7 +259,7 @@ private:
     }
 
     Slot slot_[2];
-    double sr_ = 48000.0; int n_ = 256;
+    double sr_ = 48000.0, fc_ = 0.0; int n_ = 256;                // fc_: the note the notch is set for
     float i1_[kTones] = {}, q1_[kTones] = {}, i2_[kTones] = {}, q2_[kTones] = {}, u1_[kTones] = {}, u2_[kTones] = {}, v1_[kTones] = {}, v2_[kTones] = {};
     float e1_ = 0, e2_ = 0, ke_ = 0, kd_ = 0, n0_ = 1, n1_ = 0, n2_ = 0, k5ms_ = 0.004f, k10ms_ = 0.002f, kp_ = 0.006f;
     bool on_ = false, fresh_ = true, jump_ = true;

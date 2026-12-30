@@ -254,8 +254,9 @@ inline void ExciteBBD::process(mpc::ProcessContext& ctx)
             float rPk = 0.0f;
             for (int i = 0; i < n; ++i) rPk = std::max(rPk, std::fabs(rvL_[i]) + std::fabs(rvR_[i]));
             reverb_.process(rvL_, rvR_, sumL_, sumR_, n, rvAmt);
-            // on, with a signal: a whole tail ahead; silence (or off): the tail rings out, then the reverb idles
-            rvTail_ = rvOn && rPk > 1e-8f ? (int)(reverb_.tailSeconds() * sr_) : std::max(0, rvTail_ - n);
+            // with a signal, or while its own output is above -94 dB: it runs on. Then it idles. (It used to stop a fixed time
+            // after the input, worked out from the size: CLOUD rings longer, so its tail was cut off at -53 .. -69 dB)
+            rvTail_ = (rvOn && rPk > 1e-8f) || reverb_.peak() > 2e-5f ? (int)(reverb_.gapSeconds() * sr_) : std::max(0, rvTail_ - n);
         }
         float outPk = 0.0f;
         for (int i = 0; i < n; ++i)
