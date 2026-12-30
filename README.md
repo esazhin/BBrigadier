@@ -7,7 +7,7 @@ The ECHON 6 was used as an architectural reference; BBrigadier contains no code 
 CLAP/VST3 plugin and as a native Akai MPC plugin.
 
 **Download**: the latest builds (MPC, Linux and Windows CLAP / VST3) are on the
-[GitHub releases page](https://github.com/esazhin/BBrigadier/releases/latest). Current version: **1.1.1**.
+[GitHub releases page](https://github.com/esazhin/BBrigadier/releases/latest). Current version: **1.2.0**.
 
 **Up to 32 voices: 2 lanes x 16 voice cards, 2 exciters per voice** (UB-Xa-style voice cards: one panel per lane, every card
 its own components).
