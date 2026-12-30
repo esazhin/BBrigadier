@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <complex>
 #include <memory>
+#include <cstring>
 #include <mutex>
 #include <vector>
 
@@ -25,12 +26,25 @@ namespace bbd {
 using cd = std::complex<double>;
 // the running filters' precision (tables are built in double, then stored in this). double = the reference sound;
 // float measured -66..-87 dB from it on every factory preset (inaudible) and no faster on x86 (scalar): it is there
-// for the ARM builds, where float SIMD may pay off - switch with -DBBD_REAL=float once measured on the MPC
+// for experiments (-DBBD_REAL=float); the MPC's cards use BBD_SIMD below
 #ifndef BBD_REAL
 #define BBD_REAL double
 #endif
 using real = BBD_REAL;
 using cr = std::complex<real>;
+
+// FOUR AT A TIME: the cards' lines (setFast) run the three terms of each filter side by side in float vectors. On in the MPC's DSP only;
+// the desktop keeps the double reference. Same maths, float rounding
+#ifndef BBD_SIMD
+#if !defined(EXCITEBBD_DESKTOP) || defined(EXCITEBBD_MPC_DSP)
+#define BBD_SIMD 1
+#else
+#define BBD_SIMD 0
+#endif
+#endif
+typedef float V4 __attribute__((vector_size(16)));
+inline V4 loadV(const float* p) { V4 v; std::memcpy(&v, p, 16); return v; }
+inline void storeV(float* p, V4 v) { std::memcpy(p, &v, 16); }
 
 struct FilterSpec
 {
@@ -133,6 +147,8 @@ struct FilterCoef
     int M = 0, N = 0;                          // M: terms after the reduction
     std::vector<real> T;                       // (N + 1) rows x M terms x 4
     cr P[kMaxM];                               // the kept poles, in z
+    std::vector<float> F;                      // T for the vectors (M = 3): per row re[4], im[4], dre[4], dim[4], the fourth lane 0
+    float Pr[4] = {}, Pi[4] = {};
     real H = 0.0f;                            // output filter's hold term
     void compute(double fs, int steps, const FilterSpec& spec)
     {
@@ -170,6 +186,15 @@ struct FilterCoef
                 real* t = &T[(size_t)((r * M + k) * 4)];
                 t[0] = (real)a.real(); t[1] = (real)a.imag(); t[2] = (real)(b - a).real(); t[3] = (real)(b - a).imag();
             }
+        F.clear();
+        if (M == 3)
+        {
+            F.assign((size_t)((N + 1) * 16), 0.0f);
+            for (int r = 0; r <= N; ++r)
+                for (int k = 0; k < 3; ++k)
+                    for (int c = 0; c < 4; ++c) F[(size_t)(r * 16 + c * 4 + k)] = (float)T[(size_t)((r * M + k) * 4 + c)];
+            for (int k = 0; k < 3; ++k) { Pr[k] = (float)P[k].real(); Pi[k] = (float)P[k].imag(); }
+        }
         cd h = 0.0;
         for (int m = 0; m < spec.M; ++m) h -= spec.R[m] / spec.P[m];
         H = (real)h.real();
@@ -385,11 +410,18 @@ public:
         imem_ = 0; pclk_ = 0.0; ptick_ = 0; yold_ = 0.0f;
         for (int m = 0; m < FilterCoef::kMaxM; ++m) { Xin_[m] = 0.0f; XoutMem_[m] = 0.0f; }
         for (int k = 0; k < kMaxTaps; ++k) { tapOld_[k] = 0.0f; for (auto& x : tapMem_[k]) x = 0.0f; }
+        for (int m = 0; m < 4; ++m) inR_[m] = inI_[m] = outR_[m] = outI_[m] = 0.0f;
     }
+
+    // the vector path (see BBD_SIMD), with filter states of its own: for lines that never use the taps. Before the first tick
+    void setFast(bool on) { fast_ = on; }
 
     // one audio sample; clock = ticks per sample (Fclk / Fs, a tick = half a BBD clock period)
     float tick(float input, double clock)
     {
+#if BBD_SIMD
+        if (fast_ && tab_->fin.M == 3 && tab_->fout.M == 3) return runFast(input, clock);
+#endif
         // The stock filters reduce to one real pole and two conjugate pairs.
         // Give the compiler fixed loop bounds inside the per-tick interpolation.
         if (tab_->fin.M == 3 && tab_->fout.M == 3) return run<false, 3>(input, clock, nullptr);
@@ -431,6 +463,63 @@ public:
     }
 
 private:
+#if BBD_SIMD
+    // run<false, 3>() with the terms side by side: never edit one without the other
+    float runFast(float input, double clock)
+    {
+        const FilterCoef& fi = tab_->fin;
+        const FilterCoef& fo = tab_->fout;
+        const V4 iR = loadV(inR_), iI = loadV(inI_);
+        V4 aR = {}, aI = {};
+        if (clock > 0.0)
+        {
+            const double pold = pclk_;
+            pclk_ += clock;
+            const int ticks = (int)pclk_;
+            pclk_ -= ticks;
+            const double inv = 1.0 / clock, rows = (double)(fi.N - 1);
+            const double row0 = (1.0 - pold) * inv * rows, rowStep = inv * rows;
+            const float* const Fi = fi.F.data(); const float* const Fo = fo.F.data();
+            float* const mem = mem_.data();
+            const int ns = ns_; int at = imem_; float old = (float)yold_;
+            auto rowOf = [&](int t, float& mu)
+            {
+                double row = row0 + t * rowStep;
+                if (row >= rows) row -= rows;
+                const int r = (int)row;
+                mu = (float)(row - r);
+                return r;
+            };
+            auto write = [&](int t)
+            {
+                float mu; const float* g = Fi + 16 * rowOf(t, mu);
+                const V4 s = (loadV(g) + mu * loadV(g + 8)) * iR - (loadV(g + 4) + mu * loadV(g + 12)) * iI;
+                mem[at] = s[0] + s[1] + s[2];
+                at = at + 1 < ns ? at + 1 : 0;
+            };
+            auto read = [&](int t)
+            {
+                float mu; const float* g = Fo + 16 * rowOf(t, mu);
+                const float y = mem[at], delta = y - old;
+                old = y;
+                aR += (loadV(g) + mu * loadV(g + 8)) * delta; aI += (loadV(g + 4) + mu * loadV(g + 12)) * delta;
+            };
+            int t = 0;
+            if (ticks > 0 && (ptick_ & 1u)) read(t++);
+            for (; t + 1 < ticks; t += 2) { write(t); read(t + 1); }
+            if (t < ticks) write(t++);
+            ptick_ += (unsigned)ticks;
+            imem_ = at; yold_ = (real)old;
+        }
+        const V4 pr = loadV(fi.Pr), pi = loadV(fi.Pi), qr = loadV(fo.Pr), qi = loadV(fo.Pi);
+        storeV(inR_, pr * iR - pi * iI + input); storeV(inI_, pr * iI + pi * iR);
+        const V4 oR = loadV(outR_), oI = loadV(outI_);
+        const V4 nR = qr * oR - qi * oI + aR;
+        storeV(outR_, nR); storeV(outI_, qr * oI + qi * oR + aI);
+        return ((float)fo.H * (float)yold_ + nR[0] + nR[1] + nR[2]) * (float)tab_->norm;
+    }
+#endif
+
     // The hot loop. Per tick only the real part of each term is formed (the input filter's sum is real; the output
     // filter's states are complex but driven by a real step): see FilterCoef
     template <bool kTaps, int Terms = 0>
@@ -523,6 +612,8 @@ private:
     real yold_ = 0.0f;
     unsigned ptick_ = 0;
     cr Xin_[FilterCoef::kMaxM] = {}, XoutMem_[FilterCoef::kMaxM] = {};
+    bool fast_ = false;
+    float inR_[4] = {}, inI_[4] = {}, outR_[4] = {}, outI_[4] = {};      // (runFast's filter states)
     int nTaps_ = 0, tapSt_[kMaxTaps] = {};
     real tapOld_[kMaxTaps] = {};
     cr tapMem_[kMaxTaps][FilterCoef::kMaxM] = {};

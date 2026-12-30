@@ -12,11 +12,14 @@ class DADSR
 {
 public:
     enum Stage { Idle, Delay, Attack, Decay, Sustain, Release };
-    void setSampleRate(double sr) { sr_ = (float)sr; attFloor_ = attCoef(kRetrigMs); }
+    void setSampleRate(double sr) { sr_ = (float)sr; attFloor_ = attCoef(kRetrigMs); attMs_ = decMs_ = relMs_ = -1.0f; }
     void set(float dlyMs, float attMs, float decMs, float sus, float relMs)
     {
-        dly_ = (int)(dlyMs * 0.001f * sr_);
-        att_ = attCoef(attMs); dec_ = coef(decMs); rel_ = coef(relMs); sus_ = sus;
+        // (a card with routings sets all its envelopes every 16 samples: an exp only for a time that moved)
+        dly_ = (int)(dlyMs * 0.001f * sr_); sus_ = sus;
+        if (attMs != attMs_) { attMs_ = attMs; att_ = attCoef(attMs); }
+        if (decMs != decMs_) { decMs_ = decMs; dec_ = coef(decMs); }
+        if (relMs != relMs_) { relMs_ = relMs; rel_ = coef(relMs); }
     }
     void gateOn(bool retrigger)
     {
@@ -54,7 +57,7 @@ private:
     // attack steps the level straight back up - a click on Eugene's Wail (Amp Env, attack 0.16 ms, 2026-12-09). From
     // silence the attack is exactly as set
     static constexpr float kRetrigMs = 3.0f;
-    float attFloor_ = 1.0f;
+    float attFloor_ = 1.0f, attMs_ = -1.0f, decMs_ = -1.0f, relMs_ = -1.0f;
     bool slowStart_ = false;
     float sr_ = 48000.0f, v_ = 0.0f, att_ = 1, dec_ = 1, rel_ = 1, sus_ = 1;
     int dly_ = 0, cnt_ = 0;

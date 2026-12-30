@@ -1,8 +1,13 @@
 diff --git a/DSP/ModulatedAllpass.h b/DSP/ModulatedAllpass.h
-index a661fa7..5e7869c 100644
+index a661fa7..34ac587 100644
 --- a/DSP/ModulatedAllpass.h
 +++ b/DSP/ModulatedAllpass.h
-@@ -25,13 +25,14 @@ THE SOFTWARE.
+@@ -21,17 +21,19 @@ THE SOFTWARE.
+ */
+ 
+ #pragma once
++#include <cstring>
+ 
  #include "ModulatedAllpass.h"
  #include "Utils.h"
  #include <cmath>
@@ -18,7 +23,7 @@ index a661fa7..5e7869c 100644
  		static const int ModulationUpdateRate = 8;
  
  	private:
-@@ -113,39 +114,31 @@ namespace Cloudseed
+@@ -113,39 +115,46 @@ namespace Cloudseed
  
  		void ProcessWithMod(float* input, float* output, int sampleCount)
  		{
@@ -40,7 +45,8 @@ index a661fa7..5e7869c 100644
 +				if (a < 0) a += DelayBufferSize;
 +				if (b < 0) b += DelayBufferSize;
 +				const float gA = InterpolationEnabled ? gainA : 1.0f, gB = InterpolationEnabled ? gainB : 0.0f, fb = Feedback;
-+				for (; i < end; i++)
++				// BBrigadier patch: four at a time while nothing wraps and the delay is longer than the four (the same numbers)
++				if (delayA >= 4 && w + run <= DelayBufferSize && a + run <= DelayBufferSize && b + run <= DelayBufferSize)
  				{
 -					int idxA = index - delayA;
 -					int idxB = index - delayB;
@@ -48,6 +54,24 @@ index a661fa7..5e7869c 100644
 -					idxB += DelayBufferSize * (idxB < 0); // modulo
 -
 -					bufOut = delayBuffer[idxA] * gainA + delayBuffer[idxB] * gainB;
++					typedef float V4 __attribute__((vector_size(16)));
++					for (; i + 4 <= end; i += 4, w += 4, a += 4, b += 4)
++					{
++						V4 da, db, in;
++						std::memcpy(&da, delayBuffer + a, 16); std::memcpy(&db, delayBuffer + b, 16); std::memcpy(&in, input + i, 16);
++						const V4 bufOut = da * gA + db * gB, inVal = in + bufOut * fb, o = bufOut - inVal * fb;
++						std::memcpy(delayBuffer + w, &inVal, 16); std::memcpy(output + i, &o, 16);
++					}
++					if (w >= DelayBufferSize) w = 0;
++					if (a >= DelayBufferSize) a = 0;
++					if (b >= DelayBufferSize) b = 0;
+ 				}
+-				else
++				for (; i < end; i++)
+ 				{
+-					int idxA = index - delayA;
+-					idxA += DelayBufferSize * (idxA < 0); // modulo
+-					bufOut = delayBuffer[idxA];
 +					const float bufOut = delayBuffer[a] * gA + delayBuffer[b] * gB;
 +					const float inVal = input[i] + bufOut * fb;
 +					delayBuffer[w] = inVal;
@@ -56,12 +80,6 @@ index a661fa7..5e7869c 100644
 +					if (++a >= DelayBufferSize) a = 0;
 +					if (++b >= DelayBufferSize) b = 0;
  				}
--				else
--				{
--					int idxA = index - delayA;
--					idxA += DelayBufferSize * (idxA < 0); // modulo
--					bufOut = delayBuffer[idxA];
--				}
 -
 -				auto inVal = input[i] + bufOut * Feedback;
 -				delayBuffer[index] = inVal;
@@ -75,7 +93,7 @@ index a661fa7..5e7869c 100644
  			}
  		}
  
-@@ -164,7 +157,7 @@ namespace Cloudseed
+@@ -164,7 +173,7 @@ namespace Cloudseed
  			if (modPhase > 1)
  				modPhase = std::fmod(modPhase, 1.0);
  
@@ -85,10 +103,15 @@ index a661fa7..5e7869c 100644
  			if (ModAmount >= SampleDelay) // don't modulate to negative value
  				ModAmount = SampleDelay - 1;
 diff --git a/DSP/ModulatedDelay.h b/DSP/ModulatedDelay.h
-index 9e26984..0d537d7 100644
+index 9e26984..f7c68c1 100644
 --- a/DSP/ModulatedDelay.h
 +++ b/DSP/ModulatedDelay.h
-@@ -25,6 +25,7 @@ THE SOFTWARE.
+@@ -21,10 +21,12 @@ THE SOFTWARE.
+ */
+ 
+ #pragma once
++#include <cstring>
+ 
  #include "ModulatedDelay.h"
  #include "Utils.h"
  #include <stdint.h>
@@ -96,7 +119,7 @@ index 9e26984..0d537d7 100644
  
  namespace Cloudseed
  {
-@@ -33,7 +34,7 @@ namespace Cloudseed
+@@ -33,7 +35,7 @@ namespace Cloudseed
  	private:
  
  		static const int ModulationUpdateRate = 8;
@@ -105,7 +128,7 @@ index 9e26984..0d537d7 100644
  
  		float delayBuffer[DelayBufferSize] = { 0 };
  		int writeIndex;
-@@ -71,24 +72,27 @@ namespace Cloudseed
+@@ -71,24 +73,44 @@ namespace Cloudseed
  
  		void Process(float* input, float* output, int bufSize)
  		{
@@ -132,6 +155,23 @@ index 9e26984..0d537d7 100644
 +				const int run = std::min(bufSize - i, ModulationUpdateRate - (int)samplesProcessed), end = i + run;
 +				int w = writeIndex, a = readIndexA, b = readIndexB;
 +				const float gA = gainA, gB = gainB;
++				// BBrigadier patch: four at a time while nothing wraps and the delay is longer than the four (the same numbers)
++				const int dist = w >= a ? w - a : w - a + DelayBufferSize;
++				if (dist >= 4 && dist <= DelayBufferSize - 4 && w + run <= DelayBufferSize && a + run <= DelayBufferSize && b + run <= DelayBufferSize)
++				{
++					typedef float V4 __attribute__((vector_size(16)));
++					for (; i + 4 <= end; i += 4, w += 4, a += 4, b += 4)
++					{
++						V4 da, db, in;
++						std::memcpy(&in, input + i, 16); std::memcpy(delayBuffer + w, &in, 16);
++						std::memcpy(&da, delayBuffer + a, 16); std::memcpy(&db, delayBuffer + b, 16);
++						const V4 o = da * gA + db * gB;
++						std::memcpy(output + i, &o, 16);
++					}
++					if (w >= DelayBufferSize) w = 0;
++					if (a >= DelayBufferSize) a = 0;
++					if (b >= DelayBufferSize) b = 0;
++				}
 +				for (; i < end; i++)
 +				{
 +					delayBuffer[w] = input[i];
@@ -145,7 +185,7 @@ index 9e26984..0d537d7 100644
  			}
  		}
  
-@@ -105,7 +109,7 @@ namespace Cloudseed
+@@ -105,7 +127,7 @@ namespace Cloudseed
  			if (modPhase > 1)
  				modPhase = std::fmod(modPhase, 1.0);
  

@@ -371,7 +371,8 @@ public:
             if (ampRun)
             {
                 const float pwrG = 1.0f + ad * ad * pwrGainMax;
-                const float pwrComp = (1.0f + 0.25f * ad) / std::pow(pwrG, 0.62f);
+                if (pwrG != pwrGWas_) { pwrGWas_ = pwrG; pwrGPow_ = std::pow(pwrG, 0.62f); }      // (moves only with the knob)
+                const float pwrComp = (1.0f + 0.25f * ad) / pwrGPow_;
                 const float ampWet = std::min(1.0f, ad * 25.0f);               // smooth wake-up 0%..4%
                 const float tPwrA = mpc::dsp::fastTanh(pwrAsym * ad);
                 // Shared-rail power-supply sag tracks combined stereo current draw!
@@ -389,9 +390,13 @@ public:
                     ? (1.0f / (1.0f + (1.8f + 2.4f * sag_) * ad * filHot))
                     : 1.0f;
                 // Dynamic amber-glow LPF for Edison bulb: cold filament is open (11 kHz), hot orange filament warms to 2.2 kHz!
-                const float edFc = 11000.0f - 8800.0f * filHot * ad;
-                const float edG = std::tan(3.14159265f * std::min(edFc, (float)(0.42 * sr_)) / (float)sr_);
-                const float edK = edG / (1.0f + edG);
+                float edK = 0.0f;
+                if (ampTube_ == kAmpEdison)                                    // (a tan per sample: the bulb alone needs it)
+                {
+                    const float edFc = 11000.0f - 8800.0f * filHot * ad;
+                    const float edG = std::tan(3.14159265f * std::min(edFc, (float)(0.42 * sr_)) / (float)sr_);
+                    edK = edG / (1.0f + edG);
+                }
 
                 for (int c = 0; c < 2; ++c)
                 {
@@ -461,6 +466,7 @@ private:
         return (float)y;
     }
 
+    float pwrGWas_ = -1.0f, pwrGPow_ = 1.0f;
     struct Stage { double x = 0, f = 0; bool deferred = false; };
     Stage stage2_[2], stage3_[2];
 

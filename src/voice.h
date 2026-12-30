@@ -49,13 +49,14 @@ public:
         kGain_ = per(10.0, 1.0); kGainSlow_ = per(40.0, 1.0); kPeak_ = (float)std::exp(-1.0 / (0.070 * sr)); kDrift_ = per(80.0, 16.0); kUni_ = per(7.0, 16.0);
         for (int k = 0; k < 2; ++k) { osc_[k].setSampleRate(sr); env_[k].setSampleRate(sr); }
         ampEnv_.setSampleRate(sr); for (auto& e : fmEnv_) e.setSampleRate(sr);
-        inLp_.setSampleRate(sr); heatBp_.setSampleRate(sr);
+        inLp_.setSampleRate(sr); heatBp_.setSampleRate(sr); inCutWas_ = inAWas_ = colorWas_ = -1.0f;
         gran_[0].prepare(sr, 0x2545F491u + (uint32_t)card * 977u);    // EXCITER GRAIN (exciter 1: the old seed)
         gran_[1].prepare(sr, 0x9E3779B9u + (uint32_t)card * 1013u);
         for (auto& f : flt_) f.setSampleRate(sr);
         flt_[2].setCompensate(true);
         stagesNow_ = stagesSel_ = 1024;
         bbd_.prepare(sr, stagesNow_, bbd::kJ60In, bbd::kJ60Out, 4096);     // (v1.0: up to 4096 stages per resonator)
+        bbd_.setFast(true);
         comp_.prepare(sr);
         dc_.prepare(sr, 10.0f);
         stiffTab_ = &StiffTable::get(sr);
@@ -451,10 +452,14 @@ private:
                 smp_[k].setRate(smp_[k].fileRate() / sr_ * std::exp2((double)(s.smp[k].key * (common - smp_[k].root()) + s.smp[k].tune - half) / 12.0));
         const float resNote = common + s.resTune + 0.03f * a * tol_[kTClock] + 0.01f * a * (vcoW_[2] + vcoJ_[2]) + half
                             + lfo * s.lfoPitch * 0.01f + s.envPitch * envLevel_[0];
-        inLp_.set(mpc::clamp(s.inCut * std::exp2(0.12f * a * tol_[kTInCut]), 20.0f, 0.45f * (float)sr_), 0.0f);
+        if (s.inCut != inCutWas_ || a != inAWas_)
+        {
+            inCutWas_ = s.inCut; inAWas_ = a;
+            inLp_.set(mpc::clamp(s.inCut * std::exp2(0.12f * a * tol_[kTInCut]), 20.0f, 0.45f * (float)sr_), 0.0f);
+        }
         if (s.heat > 0.0f)
         {
-            heatBp_.set(mpc::clamp(s.color, 100.0f, 8000.0f), 0.35f);
+            if (s.color != colorWas_) { colorWas_ = s.color; heatBp_.set(mpc::clamp(s.color, 100.0f, 8000.0f), 0.35f); }
             heatD_ = 1.0f + 12.0f * s.heat; heatBias_ = 0.3f * s.heat; heatTb_ = mpc::dsp::fastTanh(heatBias_); heatSq_ = std::sqrt(heatD_);
         }
 
@@ -792,6 +797,7 @@ private:
     }
 
     int quietSamples_ = 0, quietWindow_ = 0;
+    float inCutWas_ = -1.0f, inAWas_ = -1.0f, colorWas_ = -1.0f;      // (what the filters were last set for)
     double sr_ = 48000.0;
     int card_ = 0, slot_ = 0;
     float tol_[kNumTol] = {};

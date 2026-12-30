@@ -28,6 +28,7 @@ class VoiceFilter
 public:
     void setSampleRate(double sr)
     {
+        loWas_ = hiWas_ = -1.0f;
         sr_ = (float)sr; env_.setSampleRate(sr); lo_.setSampleRate(sr); hi_.setSampleRate(sr);
 #ifdef EXCITEBBD_HQ
         model_.setSampleRate(sr);
@@ -56,14 +57,16 @@ public:
         on_ = on;
         if (!on) return fc;
         const float m = f.mode;
-        const float lo = m < 0.5f ? std::pow(10.0f, 1.0f - 2.0f * m) * std::pow(fc, 2.0f * m) : fc;
+        const float lo = m <= 0.0f ? 10.0f : m < 0.5f ? std::pow(10.0f, 1.0f - 2.0f * m) * std::pow(fc, 2.0f * m) : fc;
         const float hi = m > 0.5f ? std::pow(fc, 2.0f - 2.0f * m) * std::pow(20000.0f, 2.0f * m - 1.0f) : fc;
         const float w = std::min(std::max((m - 0.4f) / 0.2f, 0.0f), 1.0f);       // resonance: main -> low cut
         const float nyq = 0.45f * sr_;
-        lo_.set(std::min(lo, nyq), svfResonance(f.res * w, lo));
-        hi_.set(std::min(hi, nyq), svfResonance(f.res * (1.0f - w), hi));
+        const float rl = f.res * w, rh = f.res * (1.0f - w);
+        if (lo != loWas_ || rl != rlWas_) { loWas_ = lo; rlWas_ = rl; lo_.set(std::min(lo, nyq), svfResonance(rl, lo)); }    // (only what moved)
+        if (hi != hiWas_ || rh != rhWas_) { hiWas_ = hi; rhWas_ = rh; hi_.set(std::min(hi, nyq), svfResonance(rh, hi)); }
         drv_ = 1.0f + 6.0f * f.drive; drvN_ = 1.0f / mpc::dsp::fastTanh(drv_);
-        comp_ = compensate_ ? std::min(1.0f, std::pow(0.7071f / (0.5f * std::pow(80.0f, f.res)), 0.3f)) : 1.0f;
+        if (f.res != resWas_) { resWas_ = f.res; compAt_ = std::min(1.0f, std::pow(0.7071f / (0.5f * std::pow(80.0f, f.res)), 0.3f)); }
+        comp_ = compensate_ ? compAt_ : 1.0f;
 #ifdef EXCITEBBD_HQ
         const int md = hq ? f.model : 0;
         if (md != model_.model()) model_.setModel(md);          // (built at activate: no allocation here)
@@ -94,6 +97,7 @@ private:
         model_.reset();
 #endif
     }
+    float loWas_ = -1.0f, rlWas_ = 0.0f, hiWas_ = -1.0f, rhWas_ = 0.0f, resWas_ = -1.0f, compAt_ = 1.0f;
     float sr_ = 48000.0f, level_ = 0.0f, drv_ = 1.0f, drvN_ = 1.0f, comp_ = 1.0f;
     bool on_ = false, compensate_ = false;
     DADSR env_;

@@ -9,6 +9,8 @@ The three patched dependencies normally show local edits in Git. Their patches l
 - CloudSeedCore (MIT, Ghost Note Audio): https://github.com/GhostNoteAudio/CloudSeedCore, cloned 2026-12-09 (depth 1).
   LOCAL PATCHES: DelayBufferSize in DSP/ModulatedDelay.h and DSP/MultitapDelay.h 192000*2 -> 131072, and
   DSP/ModulatedAllpass.h 19200 -> 9600 (sized for <= 96 kHz; ~26 MB per instance instead of ~80 MB).
+  Less work, same numbers (2026-12-26 / 29): no expf per tap, no sinf per allpass update, and ModulatedDelay / ModulatedAllpass run four
+  samples at a time while nothing wraps. All of it is in `patches/cloudseedcore-rt.patch`.
 - simde (MIT): https://github.com/simd-everywhere/simde, cloned 2026-12-09 (depth 1). Lets Surge's SSE code build for
   the MPC's ARM CPUs (sst-basic-blocks simd/setup.h).
   DSP/ReverbChannel.h UpdateLines(): the delay-line seeds into a fixed array instead of RandomBuffer::Generate's
