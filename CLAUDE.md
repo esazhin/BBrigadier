@@ -9,6 +9,10 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
 
 ## Rules
 - Parameters are APPEND-ONLY once anything is shared (ids and order). Index 0 gets wiggled by the MPC host.
+- Once a parameter has shipped, its ID and meaning are permanent: never reuse, renumber or redefine it. If one has to be
+  replaced, plan how its automation will carry over BEFORE release: hiding a parameter (automatable = false) makes
+  REAPER drop its envelopes on opening, and the next save loses them. Amp Env (167 / 396) stays reserved and hidden;
+  its conversion to Amp Amount in endStateLoad() is permanent.
 - Licence (Eugene 2026-12-08, as Sixteen04): GPL code (Surge sst filters) is allowed on both builds behind a QUALITY
   ECO / HQ switch; a release with it ships GPL-3.0 binaries (source MIT). The SDK is MIT + clean-room VST2 ABI.
 - `src/bbd.h` is a port of jpcima/bbd-delay-experimental (BSL-1.0): keep LICENSE-bbd.txt alongside.

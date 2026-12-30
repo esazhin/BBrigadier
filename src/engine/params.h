@@ -237,7 +237,15 @@ inline void ExciteBBD::addLaneParams(int l)
     P_(floatParam("x2sync",  "Sync 2", 0.0f, 100.0f, 0.0f, "%", 0));
     P_(floatParam("x2fold",  "Fold 2", 0.0f, 100.0f, 0.0f, "%", 0));
     // OUTPUT AMP envelope: off by default (every existing sound unchanged); on, a VCA on the finished voice
-    P_(choiceParam("ampon",  "Amp Env", { "Off", "On" }, 0));
+    // AMP ENV is the old on / off switch: AMP AMOUNT replaced it, and a loaded state with it On becomes AMOUNT 100 %
+    // (endStateLoad: keep that for good). Hidden from hosts: listed, it read Off after a reload with the envelope fully
+    // on, and turning it Off then did nothing. Its id and index (167, lane B 396) stay reserved. Hosts may drop the
+    // automation of a hidden parameter (REAPER does, and the next save loses it): see the README's release notes
+    {
+        Param ampOn = choiceParam("ampon", "Amp Env", { "Off", "On" }, 0);
+        ampOn.automatable = false;
+        P_(ampOn);
+    }
     P_(floatParam("adly",    "Amp Delay", 0.0f, 2000.0f, 0.0f, "ms", 0, 0.45f));
     P_(floatParam("aatt",    "Amp Attack", 0.03f, 5000.0f, 0.16f, "ms", 2, 0.28f));
     P_(floatParam("adec",    "Amp Decay", 1.0f, 8000.0f, 600.0f, "ms", 0, 0.333f));

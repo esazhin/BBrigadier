@@ -355,7 +355,7 @@ bool parInfo(const clap_plugin_t* p, uint32_t index, clap_param_info_t* info)
         else { info->min_value = q.min; info->max_value = q.max; }
         info->default_value = q.def;
     }
-    info->flags |= q.automatable ? CLAP_PARAM_IS_AUTOMATABLE : CLAP_PARAM_IS_HIDDEN;   // (MPC skin pages: UI state)
+    info->flags |= q.automatable ? CLAP_PARAM_IS_AUTOMATABLE : CLAP_PARAM_IS_HIDDEN;   // (MPC skin pages: UI state; the old AMP ENV switch)
     return true;
 }
 bool parValue(const clap_plugin_t* p, clap_id id, double* v)

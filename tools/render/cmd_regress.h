@@ -481,6 +481,52 @@ static int cmdRegress(const std::string& cmd, int argc, char** argv)
             std::snprintf(b, sizeof b, "new state %.2f ms, old state 100 -> %.2f ms, lane B amp 40 -> %.2f ms", an, on, ob);
             check(la && lc && std::fabs(an - 100.0f) < 0.01f && std::fabs(on - 31.88f) < 0.01f && std::fabs(ob - 12.75f) < 0.01f, "state: older attack times converted on load", b);
         }
+        // the old AMP ENV switch (hidden from hosts): a state with it On loads as AMP AMOUNT 100 %, one with it Off as
+        // saved, on both lanes; nothing else moves, the sound is the same, and a second save / load changes nothing.
+        // The conversion is permanent, and so are the shipped indices (hosts know a parameter by its index)
+        {
+            Host p;
+            auto at = [&](int i, const char* id) { return p.e.param(i).id == id; };
+            check(E::laneIndex(0, E::kAmpOn) == 167 && E::laneIndex(1, E::kAmpOn) == 396 && E::laneIndex(0, E::kAmpAmt) == 174 && E::laneIndex(1, E::kAmpAmt) == 403
+                  && at(167, "ampon") && at(396, "b_ampon") && at(174, "aamt") && at(403, "b_aamt"), "params: Amp Env 167 / 396 and Amp Amount 174 / 403 keep their places", "");
+            auto load = [](Host& h, const std::vector<uint8_t>& st) {
+                h.e.beginStateLoad(); const bool ok = h.e.internalLoadState(st.data(), st.size()); h.e.endStateLoad();
+                return ok;
+            };
+            auto play = [](Host& h) {
+                h.e.reset();
+                std::vector<float> l, r;
+                h.runB(l, r, 24000, 128, { mpc::MidiEvent::noteOn(0, 45, 100, 0), mpc::MidiEvent::noteOn(0, 57, 90, 0), mpc::MidiEvent::noteOff(0, 45, 14400) });
+                l.insert(l.end(), r.begin(), r.end());
+                return l;
+            };
+            bool ok = true, hidden = true; int moved = 0, again = 0; std::vector<float> sound[2];
+            for (int on = 0; on < 2; ++on)
+            {
+                Host a, c, d;
+                a.e.set(E::kMode, 0.0f);
+                for (int l = 0; l < E::kLanes; ++l)
+                {
+                    a.e.set(E::laneIndex(l, E::kVoices), 8.0f);
+                    a.e.set(E::laneIndex(l, E::kAmpAttack), 60.0f); a.e.set(E::laneIndex(l, E::kAmpSustain), 20.0f); a.e.set(E::laneIndex(l, E::kAmpAmt), 30.0f);
+                    a.e.set(E::laneIndex(l, E::kAmpOn), (float)on);
+                    hidden &= !a.e.param(E::laneIndex(l, E::kAmpOn)).automatable && a.e.param(E::laneIndex(l, E::kAmpAmt)).automatable;
+                }
+                const std::vector<uint8_t> s1 = a.e.internalSaveState(); ok &= load(c, s1);
+                const std::vector<uint8_t> s2 = c.e.internalSaveState(); ok &= load(d, s2);
+                for (int i = 0; i < a.e.numParams(); ++i)
+                {
+                    const int k = i < E::kLanes * E::kLaneParams ? i % E::kLaneParams : -1;
+                    const float want = on && k == E::kAmpOn ? 0.0f : on && k == E::kAmpAmt ? 100.0f : a.e.get(i);
+                    moved += c.e.get(i) != want; again += d.e.get(i) != c.e.get(i);
+                }
+                ok &= d.e.internalSaveState() == s2;
+                sound[on] = play(a);
+                ok &= rms(sound[on], 0, sound[on].size()) > 1e-4 && play(c) == sound[on] && play(d) == sound[on];
+            }
+            std::snprintf(b, sizeof b, "%d wrong values, %d moved by a second load, sound %s, %s", moved, again, ok ? "bit-identical" : "CHANGED", hidden ? "hidden" : "LISTED");
+            check(ok && hidden && moved == 0 && again == 0 && sound[0] != sound[1], "state: old Amp Env switch -> Amp Amount, same sound", b);
+        }
         // REAL TIME: process() never allocates - notes, a Dynamic unison stack re-sharing, steals, routings, both effects
         // in every delay mode (with duck and swell), mode switches, filter models switched in, Ext In, both lanes
         {
