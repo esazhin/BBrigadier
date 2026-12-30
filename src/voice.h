@@ -49,6 +49,7 @@ public:
         kGain_ = per(10.0, 1.0); kGainSlow_ = per(40.0, 1.0); kPeak_ = (float)std::exp(-1.0 / (0.070 * sr)); kDrift_ = per(80.0, 16.0); kUni_ = per(7.0, 16.0);
         for (int k = 0; k < 2; ++k) { osc_[k].setSampleRate(sr); env_[k].setSampleRate(sr); }
         ampEnv_.setSampleRate(sr); for (auto& e : fmEnv_) e.setSampleRate(sr);
+        grainWindow_ = (int)(0.35 * sr);
         inLp_.setSampleRate(sr); heatBp_.setSampleRate(sr); inCutWas_ = inAWas_ = colorWas_ = -1.0f;
         gran_[0].prepare(sr, 0x2545F491u + (uint32_t)card * 977u);    // EXCITER GRAIN (exciter 1: the old seed)
         gran_[1].prepare(sr, 0x9E3779B9u + (uint32_t)card * 1013u);
@@ -188,7 +189,7 @@ public:
         }
         if (retrigger && stagesNow_ != stagesSel_) { stagesNow_ = stagesSel_; bbd_.resizeKeep(stagesNow_); clockNow_ = 0.0; }
         if (starting_) spill_.jump();                                 // (a steal: silent now)
-        quietSamples_ = 0;
+        quietSamples_ = grainQuiet_ = 0;
         gate_ = true; active_ = true; peak_ = sigPk_ = 1.0f; ctrl_ = 0;   // (ctrl_ 0: the first sample runs a control step)
         relMute_ = 1.0f;
         gran_[0].noteOn(); gran_[1].noteOn();                         // GRAIN: a new capture
@@ -781,22 +782,28 @@ private:
         if (o != out) peak_ = std::max(peak_, std::fabs(o));      // a resonant output filter rings on: the card sleeps after it
         // Keep peak_ unchanged for hiss, clock bleed and voice stealing. Check both
         // sides of the output filter so a ringing filter or a closed cutoff cannot
-        // hide a tail. Sparse grains can have silent gaps, so retain their old rule.
+        // hide a tail.
         if (!gate_)
         {
             // Quiet = -80 dB of the card, or -94 dB in the mix (a lane turned far down by LEVEL OUT kept cards running that
             // nobody could hear). The exciters' releases only have to be past the time shown (-40 dB): waiting for their
             // very end (-100 dB, 2.5 x that time) held silent cards for a second and more (Eugene 2026-12-26)
+            // What counts of them is what still gets through: REL DAMP closes their way into the loop (relMute_), and only the
+            // dry share goes past it. FM Chord Monster ran silent cards on for its 890 ms exciter release (Eugene 2026-12-29)
             const float lim = std::clamp(2e-5f / std::max(1e-6f, std::max(gL_, gR_)), 1e-4f, 1e-3f);
-            const bool quiet = std::fabs(out) < lim && std::fabs(o) < lim &&
-                               s.gr[0].mix <= 0.0f && s.gr[1].mix <= 0.0f &&
-                               envLevel_[0] < 0.01f && envLevel_[1] < 0.01f;
-            quietSamples_ = quiet ? quietSamples_ + 1 : 0;
+            // Sparse grains have silent gaps: they fade within 300 ms of note off, so a card with GRAIN has to be quiet for that long.
+            // Its level counts after the output filter (before it: 20 dB more allowed; judging the unfiltered voice alone ran
+            // Busy Radio Space, Near Race Track and Answering the Prayer on for 2 to 5 silent seconds)
+            const bool grains = s.gr[0].mix > 0.0f || s.gr[1].mix > 0.0f;
+            const bool quiet = std::fabs(out) < (grains ? 10.0f * lim : lim) && std::fabs(o) < lim &&
+                               std::max(envLevel_[0], envLevel_[1]) * std::max(relMute_, 1.0f - s.mix) < 0.01f;
+            if (quiet && grains) { if (++grainQuiet_ >= grainWindow_) quietSamples_ = quietWindow_; }
+            else { grainQuiet_ = 0; quietSamples_ = quiet ? quietSamples_ + 1 : 0; }
         }
         return o;
     }
 
-    int quietSamples_ = 0, quietWindow_ = 0;
+    int quietSamples_ = 0, quietWindow_ = 0, grainQuiet_ = 0, grainWindow_ = 1 << 30;
     float inCutWas_ = -1.0f, inAWas_ = -1.0f, colorWas_ = -1.0f;      // (what the filters were last set for)
     double sr_ = 48000.0;
     int card_ = 0, slot_ = 0;

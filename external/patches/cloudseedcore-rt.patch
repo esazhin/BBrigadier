@@ -1,8 +1,355 @@
+diff --git a/DSP/AllpassDiffuser.h b/DSP/AllpassDiffuser.h
+index 7702b3e..2a2ab0d 100644
+--- a/DSP/AllpassDiffuser.h
++++ b/DSP/AllpassDiffuser.h
+@@ -87,6 +87,7 @@ namespace Cloudseed
+ 
+ 		void SetModulationEnabled(bool value)
+ 		{
++			Scatter();
+ 			for (int i = 0; i < MaxStageCount; i++)
+ 				filters[i].ModulationEnabled = value;
+ 
+@@ -94,6 +95,7 @@ namespace Cloudseed
+ 
+ 		void SetInterpolationEnabled(bool enabled)
+ 		{
++			Scatter();
+ 			for (int i = 0; i < MaxStageCount; i++)
+ 				filters[i].InterpolationEnabled = enabled;
+ 		}
+@@ -106,28 +108,58 @@ namespace Cloudseed
+ 
+ 		void SetFeedback(float feedback)
+ 		{
++			Scatter();
+ 			for (int i = 0; i < MaxStageCount; i++)
+ 				filters[i].Feedback = feedback;
+ 		}
+ 
+ 		void SetModAmount(float amount)
+ 		{
++			Scatter();
+ 			for (int i = 0; i < MaxStageCount; i++)
+ 				filters[i].ModAmount = amount * (0.85 + 0.3 * seedValues[MaxStageCount + i]);
+ 		}
+ 
+ 		void SetModRate(float rate)
+ 		{
++			Scatter();
+ 			modRate = rate;
+ 
+ 			for (int i = 0; i < MaxStageCount; i++)
+ 				filters[i].ModRate = rate * (0.85 + 0.3 * seedValues[MaxStageCount * 2 + i]) / samplerate;
+ 		}
+ 
++		// Stages is public: a change is seen here
++		void SetStages(int stages) { Scatter(); Stages = stages; }
++
+ 		void Process(float* input, float* output, int bufSize)
+ 		{
+ 			float tempBuffer[BUFFER_SIZE];
+ 
++			// BBrigadier patch: the stages update their modulation four at a time (the same numbers) while they are in step
++			if (!bank.valid) Gather();
++			if (bank.inStep)
++			{
++				const int stages = Stages < 1 ? 1 : Stages, rate = ModulatedAllpass::ModulationUpdateRate;
++				Utils::Copy(tempBuffer, input, bufSize);
++				for (int i = 0; i < bufSize;)
++				{
++					if (bank.done >= rate)
++					{
++						for (int j = 0; j < stages; j += 4) bank.Update4(j, ModulatedAllpass::ModulationUpdateRate);
++						bank.done = 0;
++					}
++					const int run = std::min(bufSize - i, rate - bank.done);
++					for (int j = 0; j < stages; j++)
++						filters[j].Run(tempBuffer + i, tempBuffer + i, run, bank.index[j], bank.delayA[j], bank.gainA[j], bank.gainB[j], bank.feedback[j]);
++					bank.done += run;
++					i += run;
++				}
++				Utils::Copy(output, tempBuffer, bufSize);
++				return;
++			}
++			bank.valid = false;
++
+ 			filters[0].Process(input, tempBuffer, bufSize);
+ 
+ 			for (int i = 1; i < Stages; i++)
+@@ -143,8 +175,59 @@ namespace Cloudseed
+ 		}
+ 
+ 	private:
++		// BBrigadier patch: the moving state of the stages side by side. In each filter it sits behind its 38 KB buffer, a cache
++		// miss per stage at every update. Taken out of the filters on the first block after a setting moved, put back before one moves
++		struct Bank
++		{
++			bool valid = false, inStep = false;
++			int done = 0;
++			alignas(16) float phase[MaxStageCount], rate[MaxStageCount], amount[MaxStageCount], delay[MaxStageCount], gainA[MaxStageCount], gainB[MaxStageCount], feedback[MaxStageCount];
++			alignas(16) int32_t delayA[MaxStageCount];
++			int index[MaxStageCount];
++			void Update4(int j, int updateRate)            // ModulatedAllpass::Update(), the same numbers
++			{
++				using namespace Utils;
++				const V4 sd = Load4(delay + j);
++				V4 ph = Load4(phase + j) + Load4(rate + j) * (float)updateRate, am = Load4(amount + j);
++				ph = Sel4((I4)(ph > 1.0f), ph - 1.0f, ph);      // (a step is far below one turn)
++				am = Sel4((I4)(am >= sd), sd - 1.0f, am);
++				V4 t = sd + am * SinTurns4(ph);
++				t = Sel4((I4)(t <= 0.0f), t * 0.0f + 1.0f, t);
++				const I4 di = __builtin_convertvector(t, I4);
++				const V4 part = t - __builtin_convertvector(di, V4);
++				Store4(phase + j, ph); Store4(amount + j, am); Store4(gainA + j, 1.0f - part); Store4(gainB + j, part);
++				memcpy(delayA + j, &di, 16);
++			}
++		} bank;
++		void Gather()
++		{
++			const int n = Stages < 1 ? 1 : Stages;
++			bank.inStep = n <= MaxStageCount && filters[0].ModulationEnabled && filters[0].InterpolationEnabled;
++			for (int j = 0; j < MaxStageCount; j++)
++			{
++				const ModulatedAllpass& f = filters[j];
++				if (j < n) bank.inStep = bank.inStep && f.samplesProcessed == filters[0].samplesProcessed && f.ModRate < 0.05f;
++				bank.phase[j] = f.modPhase; bank.rate[j] = f.ModRate; bank.amount[j] = f.ModAmount; bank.delay[j] = (float)f.SampleDelay;
++				bank.gainA[j] = f.gainA; bank.gainB[j] = f.gainB; bank.feedback[j] = f.Feedback; bank.delayA[j] = f.delayA; bank.index[j] = f.index;
++			}
++			bank.done = (int)filters[0].samplesProcessed;
++			bank.valid = true;
++		}
++		void Scatter()
++		{
++			if (!bank.valid || !bank.inStep) { bank.valid = false; return; }
++			for (int j = 0; j < (Stages < 1 ? 1 : Stages); j++)
++			{
++				ModulatedAllpass& f = filters[j];
++				f.modPhase = bank.phase[j]; f.ModAmount = bank.amount[j]; f.gainA = bank.gainA[j]; f.gainB = bank.gainB[j];
++				f.delayA = bank.delayA[j]; f.delayB = f.delayA + 1; f.index = bank.index[j]; f.samplesProcessed = (uint64_t)bank.done;
++			}
++			bank.valid = false;
++		}
++
+ 		void Update()
+ 		{
++			Scatter();
+ 			for (int i = 0; i < MaxStageCount; i++)
+ 			{
+ 				auto r = seedValues[i];
+diff --git a/DSP/Biquad.h b/DSP/Biquad.h
+index c9e272b..f4ba374 100644
+--- a/DSP/Biquad.h
++++ b/DSP/Biquad.h
+@@ -26,6 +26,7 @@ namespace Cloudseed
+ {
+ 	class Biquad
+ 	{
++		friend class DelayLine;
+ 	public:
+ 		enum class FilterType
+ 		{
+diff --git a/DSP/DelayLine.h b/DSP/DelayLine.h
+index e6b3ba5..66c9b39 100644
+--- a/DSP/DelayLine.h
++++ b/DSP/DelayLine.h
+@@ -73,6 +73,12 @@ namespace Cloudseed
+ 
+ 		int Push(float* data, int bufSize)
+ 		{
++			if (idxWrite + bufSize <= (int)N && count + bufSize < (int)N)   // BBrigadier patch: in one piece, when it is one
++			{
++				Utils::Copy(buffer + idxWrite, data, bufSize);
++				idxWrite = (idxWrite + bufSize) % N; count += bufSize;
++				return bufSize;
++			}
+ 			int countBefore = count;
+ 			for (int i = 0; i < bufSize; i++)
+ 			{
+@@ -88,6 +94,12 @@ namespace Cloudseed
+ 
+ 		int Pop(float* destination, int bufSize)
+ 		{
++			if (count >= bufSize && idxRead + bufSize <= (int)N)
++			{
++				Utils::Copy(destination, buffer + idxRead, bufSize);
++				idxRead = (idxRead + bufSize) % N; count -= bufSize;
++				return bufSize;
++			}
+ 			int countBefore = count;
+ 			for (int i = 0; i < bufSize; i++)
+ 			{
+@@ -181,7 +193,7 @@ namespace Cloudseed
+ 
+ 		void SetDiffuserStages(int stages)
+ 		{
+-			diffuser.Stages = stages;
++			diffuser.SetStages(stages);
+ 		}
+ 
+ 		void SetLowShelfGain(float gainDb)
+@@ -266,6 +278,144 @@ namespace Cloudseed
+ 				Utils::Copy(output, tempBuffer, bufSize);
+ 		}
+ 
++		// BBrigadier patch: the moving state of the lines' delays side by side (see AllpassDiffuser's Bank)
++		static const int MaxLines = 12;
++		struct Bank
++		{
++			bool valid = false, inStep = false;
++			int count = 0, done = 0;
++			alignas(16) float phase[MaxLines], rate[MaxLines], amount[MaxLines], delay[MaxLines], gainA[MaxLines], gainB[MaxLines];
++			int write[MaxLines], readA[MaxLines], readB[MaxLines];
++			DelayLine* from = nullptr;
++			void Update4(int l, int count)                 // ModulatedDelay::Update(), the same numbers
++			{
++				using namespace Utils;
++				V4 ph = Load4(phase + l) + Load4(rate + l) * (float)ModulatedDelay::ModulationUpdateRate;
++				ph = Sel4((I4)(ph > 1.0f), ph - 1.0f, ph);      // (a step is far below one turn)
++				const V4 t = Load4(delay + l) + Load4(amount + l) * SinTurns4(ph);
++				const I4 di = __builtin_convertvector(t, I4);
++				const V4 part = t - __builtin_convertvector(di, V4);
++				Store4(phase + l, ph); Store4(gainA + l, 1.0f - part); Store4(gainB + l, part);
++				for (int j = 0; j < 4 && l + j < count; j++)
++				{
++					int a = write[l + j] - di[j], b = a - 1;
++					if (a < 0) a += ModulatedDelay::DelayBufferSize;
++					if (b < 0) b += ModulatedDelay::DelayBufferSize;
++					readA[l + j] = a; readB[l + j] = b;
++				}
++			}
++			void Gather(DelayLine* lines, int n)
++			{
++				Scatter();
++				from = lines; count = n; inStep = true; done = (int)lines[0].delay.samplesProcessed;
++				for (int l = 0; l < MaxLines; l++)
++				{
++					const ModulatedDelay& d = lines[l].delay;
++					if (l < n) inStep = inStep && d.samplesProcessed == lines[0].delay.samplesProcessed && d.ModRate < 0.05f;
++					phase[l] = d.modPhase; rate[l] = d.ModRate; amount[l] = d.ModAmount; delay[l] = (float)d.SampleDelay; gainA[l] = d.gainA; gainB[l] = d.gainB;
++					write[l] = d.writeIndex; readA[l] = d.readIndexA; readB[l] = d.readIndexB;
++				}
++				valid = true;
++			}
++			void Scatter()                                 // before a setting moves
++			{
++				if (valid && inStep)
++					for (int l = 0; l < count; l++)
++					{
++						ModulatedDelay& d = from[l].delay;
++						d.modPhase = phase[l]; d.gainA = gainA[l]; d.gainB = gainB[l]; d.samplesProcessed = (uint64_t)done;
++						d.writeIndex = write[l]; d.readIndexA = readA[l]; d.readIndexB = readB[l];
++					}
++				valid = false;
++			}
++		};
++
++		// BBrigadier patch: all lines together, adding their outputs to sum (the same numbers as Process() line by line): the
++		// delays' modulation and the high shelf + low-pass run four lines at a time. false = not possible, nothing done
++		static bool ProcessMany(Bank& k, DelayLine* lines, int count, float* input, float* sum, int bufSize)
++		{
++			using namespace Utils;
++			static const int Rate = ModulatedDelay::ModulationUpdateRate;
++			if (count < 1 || count > MaxLines || (bufSize & 3) || !lines[0].TapPostDiffuser || !lines[0].HighShelfEnabled || !lines[0].CutoffEnabled)
++				return false;
++			if (!k.valid || k.count != count) k.Gather(lines, count);
++			if (!k.inStep) return false;
++
++			alignas(16) float t[MaxLines][BUFFER_SIZE];
++			for (int l = 0; l < count; l++)
++			{
++				lines[l].feedbackBuffer.Pop(t[l], bufSize);
++				const float fb = lines[l].feedback;
++				for (int i = 0; i < bufSize; i += 4) Store4(t[l] + i, Load4(input + i) + Load4(t[l] + i) * fb);
++			}
++			for (int i = 0; i < bufSize;)
++			{
++				if (k.done >= Rate)
++				{
++					for (int l = 0; l < count; l += 4) k.Update4(l, count);
++					k.done = 0;
++				}
++				const int run = std::min(bufSize - i, Rate - k.done);
++				for (int l = 0; l < count; l++) lines[l].delay.Run(t[l] + i, t[l] + i, run, k.write[l], k.readA[l], k.readB[l], k.gainA[l], k.gainB[l]);
++				k.done += run;
++				i += run;
++			}
++			for (int l = 0; l < count; l++)
++			{
++				if (lines[l].DiffuserEnabled) lines[l].diffuser.Process(t[l], t[l], bufSize);
++				if (lines[l].LowShelfEnabled) lines[l].lowShelf.Process(t[l], t[l], bufSize);
++			}
++			int l = 0;
++			for (; l + 4 <= count; l += 4) Filters4(lines + l, t[l], t[l + 1], t[l + 2], t[l + 3], bufSize);
++			for (; l < count; l++)
++			{
++				lines[l].highShelf.Process(t[l], t[l], bufSize);
++				lines[l].lowPass.Process(t[l], t[l], bufSize);
++			}
++			for (l = 0; l < count; l++)
++			{
++				lines[l].feedbackBuffer.Push(t[l], bufSize);
++				for (int i = 0; i < bufSize; i += 4) Store4(sum + i, Load4(sum + i) + Load4(t[l] + i));
++			}
++			return true;
++		}
++
++	private:
++		// high shelf, then low-pass, of four lines side by side
++		static void Filters4(DelayLine* q, float* ta, float* tb, float* tc, float* td, int bufSize)
++		{
++			using namespace Utils;
++#define BB_GET(m) V4{ q[0].m, q[1].m, q[2].m, q[3].m }
++			const V4 b0 = BB_GET(highShelf.b0), b1 = BB_GET(highShelf.b1), b2 = BB_GET(highShelf.b2), a1 = BB_GET(highShelf.a1), a2 = BB_GET(highShelf.a2);
++			V4 x1 = BB_GET(highShelf.x1), x2 = BB_GET(highShelf.x2), y1 = BB_GET(highShelf.y1), y2 = BB_GET(highShelf.y2);
++			const V4 lb = BB_GET(lowPass.b0), la = BB_GET(lowPass.a1);
++			V4 lo = BB_GET(lowPass.Output);
++#undef BB_GET
++			for (int i = 0; i < bufSize; i += 4)
++			{
++				V4 v[4] = { Load4(ta + i), Load4(tb + i), Load4(tc + i), Load4(td + i) };
++				Transpose4(v[0], v[1], v[2], v[3]);
++				for (int k = 0; k < 4; k++)
++				{
++					const V4 x = v[k];
++					const V4 y = ((b0 * x) + (b1 * x1) + (b2 * x2)) - (a1 * y1) - (a2 * y2);
++					x2 = x1; y2 = y1; x1 = x; y1 = y;
++					const I4 rest = (I4)(y == 0.0f) & (I4)(lo < 0.0000001f);   // (Lp1::Process: silence is made exact)
++					lo = (V4)((I4)(lb * y + la * lo) & ~rest);
++					v[k] = lo;
++				}
++				Transpose4(v[0], v[1], v[2], v[3]);
++				Store4(ta + i, v[0]); Store4(tb + i, v[1]); Store4(tc + i, v[2]); Store4(td + i, v[3]);
++			}
++			for (int k = 0; k < 4; k++)
++			{
++				Biquad& h = q[k].highShelf;
++				h.x1 = x1[k]; h.x2 = x2[k]; h.y1 = y1[k]; h.y2 = y2[k]; h.y = h.Output = y1[k];
++				q[k].lowPass.Output = lo[k];
++			}
++		}
++	public:
++
+ 		void ClearDiffuserBuffer()
+ 		{
+ 			diffuser.ClearBuffers();
+diff --git a/DSP/Lp1.h b/DSP/Lp1.h
+index 61b4199..c389cee 100644
+--- a/DSP/Lp1.h
++++ b/DSP/Lp1.h
+@@ -29,6 +29,7 @@ namespace Cloudseed
+ {
+ 	class Lp1
+ 	{
++		friend class DelayLine;
+ 	private:
+ 		float fs;
+ 		float b0, a1;
 diff --git a/DSP/ModulatedAllpass.h b/DSP/ModulatedAllpass.h
-index a661fa7..34ac587 100644
+index a661fa7..8ab4736 100644
 --- a/DSP/ModulatedAllpass.h
 +++ b/DSP/ModulatedAllpass.h
-@@ -21,17 +21,19 @@ THE SOFTWARE.
+@@ -21,17 +21,20 @@ THE SOFTWARE.
  */
  
  #pragma once
@@ -17,13 +364,14 @@ index a661fa7..34ac587 100644
  {
  	class ModulatedAllpass
  	{
++		friend class AllpassDiffuser;
  	public:
 -		static const int DelayBufferSize = 19200; // 100ms at 192Khz
 +		static const int DelayBufferSize = 9600; // 100ms at 96Khz (BBrigadier: was 19200, 192 kHz)
  		static const int ModulationUpdateRate = 8;
  
  	private:
-@@ -113,39 +115,46 @@ namespace Cloudseed
+@@ -113,39 +116,55 @@ namespace Cloudseed
  
  		void ProcessWithMod(float* input, float* output, int sampleCount)
  		{
@@ -36,17 +384,26 @@ index a661fa7..34ac587 100644
  					Update();
  					samplesProcessed = 0;
  				}
--
++				const int run = std::min(sampleCount - i, ModulationUpdateRate - (int)samplesProcessed);
++				Run(input + i, output + i, run, index, delayA, InterpolationEnabled ? gainA : 1.0f, InterpolationEnabled ? gainB : 0.0f, Feedback);
++				samplesProcessed += run;
++				i += run;
++			}
++		}
+ 
 -				float bufOut;
 -
 -				if (InterpolationEnabled)
-+				const int run = std::min(sampleCount - i, ModulationUpdateRate - (int)samplesProcessed), end = i + run;
-+				int w = index, a = w - delayA, b = w - delayB;
++		// up to 8 samples between two modulation updates, from write place w0 (moved on)
++		inline void Run(const float* input, float* output, int run, int& w0, int dA, float gA, float gB, float fb)
++		{
++			{
++				int i = 0; const int end = run;
++				int w = w0, a = w - dA, b = w - (dA + 1);
 +				if (a < 0) a += DelayBufferSize;
 +				if (b < 0) b += DelayBufferSize;
-+				const float gA = InterpolationEnabled ? gainA : 1.0f, gB = InterpolationEnabled ? gainB : 0.0f, fb = Feedback;
 +				// BBrigadier patch: four at a time while nothing wraps and the delay is longer than the four (the same numbers)
-+				if (delayA >= 4 && w + run <= DelayBufferSize && a + run <= DelayBufferSize && b + run <= DelayBufferSize)
++				if (dA >= 4 && w + run <= DelayBufferSize && a + run <= DelayBufferSize && b + run <= DelayBufferSize)
  				{
 -					int idxA = index - delayA;
 -					int idxB = index - delayB;
@@ -88,12 +445,11 @@ index a661fa7..34ac587 100644
 -				index++;
 -				if (index >= DelayBufferSize) index -= DelayBufferSize;
 -				samplesProcessed++;
-+				index = w;
-+				samplesProcessed += run;
++				w0 = w;
  			}
  		}
  
-@@ -164,7 +173,7 @@ namespace Cloudseed
+@@ -164,7 +183,7 @@ namespace Cloudseed
  			if (modPhase > 1)
  				modPhase = std::fmod(modPhase, 1.0);
  
@@ -103,10 +459,10 @@ index a661fa7..34ac587 100644
  			if (ModAmount >= SampleDelay) // don't modulate to negative value
  				ModAmount = SampleDelay - 1;
 diff --git a/DSP/ModulatedDelay.h b/DSP/ModulatedDelay.h
-index 9e26984..f7c68c1 100644
+index 9e26984..19071bd 100644
 --- a/DSP/ModulatedDelay.h
 +++ b/DSP/ModulatedDelay.h
-@@ -21,10 +21,12 @@ THE SOFTWARE.
+@@ -21,19 +21,22 @@ THE SOFTWARE.
  */
  
  #pragma once
@@ -119,7 +475,9 @@ index 9e26984..f7c68c1 100644
  
  namespace Cloudseed
  {
-@@ -33,7 +35,7 @@ namespace Cloudseed
+ 	class ModulatedDelay
+ 	{
++		friend class DelayLine;
  	private:
  
  		static const int ModulationUpdateRate = 8;
@@ -128,7 +486,7 @@ index 9e26984..f7c68c1 100644
  
  		float delayBuffer[DelayBufferSize] = { 0 };
  		int writeIndex;
-@@ -71,24 +73,44 @@ namespace Cloudseed
+@@ -71,24 +74,53 @@ namespace Cloudseed
  
  		void Process(float* input, float* output, int bufSize)
  		{
@@ -141,7 +499,13 @@ index 9e26984..f7c68c1 100644
  					Update();
  					samplesProcessed = 0;
  				}
--
++				const int run = std::min(bufSize - i, ModulationUpdateRate - (int)samplesProcessed);
++				Run(input + i, output + i, run, writeIndex, readIndexA, readIndexB, gainA, gainB);
++				samplesProcessed += run;
++				i += run;
++			}
++		}
+ 
 -				delayBuffer[writeIndex] = input[i];
 -				output[i] = delayBuffer[readIndexA] * gainA + delayBuffer[readIndexB] * gainB;
 -
@@ -152,9 +516,12 @@ index 9e26984..f7c68c1 100644
 -				if (readIndexA >= DelayBufferSize) readIndexA -= DelayBufferSize;
 -				if (readIndexB >= DelayBufferSize) readIndexB -= DelayBufferSize;
 -				samplesProcessed++;
-+				const int run = std::min(bufSize - i, ModulationUpdateRate - (int)samplesProcessed), end = i + run;
-+				int w = writeIndex, a = readIndexA, b = readIndexB;
-+				const float gA = gainA, gB = gainB;
++		// up to 8 samples between two modulation updates
++		inline void Run(const float* input, float* output, int run, int& w0, int& a0, int& b0, float gA, float gB)
++		{
++			{
++				int i = 0; const int end = run;
++				int w = w0, a = a0, b = b0;
 +				// BBrigadier patch: four at a time while nothing wraps and the delay is longer than the four (the same numbers)
 +				const int dist = w >= a ? w - a : w - a + DelayBufferSize;
 +				if (dist >= 4 && dist <= DelayBufferSize - 4 && w + run <= DelayBufferSize && a + run <= DelayBufferSize && b + run <= DelayBufferSize)
@@ -180,12 +547,11 @@ index 9e26984..f7c68c1 100644
 +					if (++a >= DelayBufferSize) a = 0;
 +					if (++b >= DelayBufferSize) b = 0;
 +				}
-+				writeIndex = w; readIndexA = a; readIndexB = b;
-+				samplesProcessed += run;
++				w0 = w; a0 = a; b0 = b;
  			}
  		}
  
-@@ -105,7 +127,7 @@ namespace Cloudseed
+@@ -105,7 +137,7 @@ namespace Cloudseed
  			if (modPhase > 1)
  				modPhase = std::fmod(modPhase, 1.0);
  
@@ -195,7 +561,7 @@ index 9e26984..f7c68c1 100644
  
  			auto delayA = (int)totalDelay;
 diff --git a/DSP/MultitapDelay.h b/DSP/MultitapDelay.h
-index 982bc6b..43ad5a1 100644
+index 982bc6b..d774ef3 100644
 --- a/DSP/MultitapDelay.h
 +++ b/DSP/MultitapDelay.h
 @@ -35,7 +35,7 @@ namespace Cloudseed
@@ -218,7 +584,7 @@ index 982bc6b..43ad5a1 100644
  		std::vector<float> seedValues;
  
  		int writeIdx;
-@@ -94,31 +98,31 @@ namespace Cloudseed
+@@ -94,31 +98,54 @@ namespace Cloudseed
  		void SetTapDecay(float tapDecay)
  		{
  			decay = tapDecay;
@@ -234,23 +600,42 @@ index 982bc6b..43ad5a1 100644
 +			// BBrigadier patch: each tap's place and gain are worked out when a setting moves, not (with an expf) for every
 +			// tap on every sample; and one tap runs over the whole block at a time
 +			if (dirty) UpdateTaps();
-+			for (int i = 0; i < bufSize; i++)
-+				delayBuffer[(writeIdx + i) % DelayBufferSize] = input[i];
  			for (int i = 0; i < bufSize; i++)
--			{
++				delayBuffer[(writeIdx + i) % DelayBufferSize] = input[i];
++			// BBrigadier patch: 16 samples of all taps at a time (the same sums in the same order)
++			if (bufSize == 16)
+ 			{
 -				delayBuffer[writeIdx] = input[i];
- 				output[i] = 0;
- 
--				for (int j = 0; j < count; j++)
--				{
+-				output[i] = 0;
+-
++				using namespace Utils;
++				V4 o0 = {}, o1 = {}, o2 = {}, o3 = {};
+ 				for (int j = 0; j < count; j++)
+ 				{
 -					float offset = tapPosition[j] * lengthScaler;
 -					float decayEffective = std::expf(-offset / lengthSamples * 3.3) * decay + (1-decay);
 -					int readIdx = writeIdx - (int)offset;
--					if (readIdx < 0) readIdx += DelayBufferSize;
++					int readIdx = writeIdx - tapOffset[j];
+ 					if (readIdx < 0) readIdx += DelayBufferSize;
 -
 -					output[i] += delayBuffer[readIdx] * tapGains[j] * decayEffective * totalGain;
--				}
--
++					const float g = tapGainNow[j];
++					const float* src = delayBuffer + readIdx;
++					float wrap[16];
++					if (readIdx + 16 > DelayBufferSize)
++					{
++						for (int i = 0; i < 16; i++) wrap[i] = delayBuffer[(readIdx + i) % DelayBufferSize];
++						src = wrap;
++					}
++					o0 += Load4(src) * g; o1 += Load4(src + 4) * g; o2 += Load4(src + 8) * g; o3 += Load4(src + 12) * g;
+ 				}
++				Store4(output, o0); Store4(output + 4, o1); Store4(output + 8, o2); Store4(output + 12, o3);
++				writeIdx = (writeIdx + bufSize) % DelayBufferSize;
++				return;
++			}
++			for (int i = 0; i < bufSize; i++)
++				output[i] = 0;
+ 
 -				writeIdx = (writeIdx + 1) % DelayBufferSize;
 +			for (int j = 0; j < count; j++)
 +			{
@@ -267,7 +652,7 @@ index 982bc6b..43ad5a1 100644
  		}
  
  		void ClearBuffers()
-@@ -128,8 +132,22 @@ namespace Cloudseed
+@@ -128,8 +155,22 @@ namespace Cloudseed
  
  
  	private:
@@ -291,7 +676,7 @@ index 982bc6b..43ad5a1 100644
  			auto rand = [&]() {return seedValues[s++]; };
  
 diff --git a/DSP/ReverbChannel.h b/DSP/ReverbChannel.h
-index 570d78b..5cb6256 100644
+index 570d78b..2999efb 100644
 --- a/DSP/ReverbChannel.h
 +++ b/DSP/ReverbChannel.h
 @@ -28,6 +28,8 @@ THE SOFTWARE.
@@ -303,7 +688,31 @@ index 570d78b..5cb6256 100644
  #include "Lp1.h"
  #include "Hp1.h"
  #include "DelayLine.h"
-@@ -390,7 +392,17 @@ namespace Cloudseed
+@@ -56,6 +58,7 @@ namespace Cloudseed
+ 		MultitapDelay multitap;
+ 		AllpassDiffuser diffuser;
+ 		DelayLine lines[TotalLineCount];
++		DelayLine::Bank bank;
+ 		RandomBuffer rand;
+ 		Hp1 highPass;
+ 		Lp1 lowPass;
+@@ -343,6 +346,7 @@ namespace Cloudseed
+ 			
+ 			Utils::Copy(earlyOutBuffer, tempBuffer, bufSize);
+ 			Utils::ZeroBuffer(lineSumBuffer, bufSize);
++			if (!DelayLine::ProcessMany(bank, lines, lineCount, tempBuffer, lineSumBuffer, bufSize))   // (BBrigadier patch)
+ 			for (int i = 0; i < lineCount; i++)
+ 			{
+ 				lines[i].Process(tempBuffer, lineOutBuffer, bufSize);
+@@ -380,6 +384,7 @@ namespace Cloudseed
+ 
+ 		void UpdateLines()
+ 		{
++			bank.Scatter();
+ 			auto lineDelaySamples = (int)Ms2Samples(paramsScaled[Parameter::LateLineSize]);
+ 			auto lineDecayMillis = paramsScaled[Parameter::LateLineDecay] * 1000;
+ 			auto lineDecaySamples = Ms2Samples(lineDecayMillis);
+@@ -390,7 +395,17 @@ namespace Cloudseed
  			auto lateDiffusionModAmount = Ms2Samples(paramsScaled[Parameter::LateDiffuseModAmount]);
  			auto lateDiffusionModRate = paramsScaled[Parameter::LateDiffuseModRate];
  
@@ -323,10 +732,10 @@ index 570d78b..5cb6256 100644
  			for (int i = 0; i < TotalLineCount; i++)
  			{
 diff --git a/DSP/Utils.h b/DSP/Utils.h
-index 97ad74e..2e2167f 100644
+index 97ad74e..700d57d 100644
 --- a/DSP/Utils.h
 +++ b/DSP/Utils.h
-@@ -59,6 +59,15 @@ namespace Cloudseed
+@@ -59,6 +59,36 @@ namespace Cloudseed
                  target[i] += source[i] * gain;
          }
  
@@ -337,6 +746,27 @@ index 97ad74e..2e2167f 100644
 +            if (x > 0.25f) x = 0.5f - x; else if (x < -0.25f) x = -0.5f - x;
 +            const float w = 6.2831853f * x, z = w * w;
 +            return w * (1.0f - z * (1.0f / 6.0f - z * (1.0f / 120.0f - z * (1.0f / 5040.0f - z * (1.0f / 362880.0f)))));
++        }
++
++        // BBrigadier patch: four floats / ints at once (GCC and Clang vectors: SSE on the desktop, NEON on the MPC)
++        typedef float V4 __attribute__((vector_size(16)));
++        typedef int32_t I4 __attribute__((vector_size(16)));
++        inline V4 Load4(const float* p) { V4 v; memcpy(&v, p, 16); return v; }
++        inline void Store4(float* p, V4 v) { memcpy(p, &v, 16); }
++        inline V4 Sel4(I4 m, V4 a, V4 b) { return (V4)(((I4)a & m) | ((I4)b & ~m)); }
++        inline V4 SinTurns4(V4 x)                          // SinTurns, the same numbers
++        {
++            x = 0.5f - x;
++            x = Sel4((I4)(x > 0.25f), 0.5f - x, Sel4((I4)(x < -0.25f), -0.5f - x, x));
++            const V4 w = 6.2831853f * x, z = w * w;
++            return w * (1.0f - z * (1.0f / 6.0f - z * (1.0f / 120.0f - z * (1.0f / 5040.0f - z * (1.0f / 362880.0f)))));
++        }
++        inline void Transpose4(V4& a, V4& b, V4& c, V4& d)
++        {
++            const V4 p = __builtin_shufflevector(a, b, 0, 4, 1, 5), q = __builtin_shufflevector(c, d, 0, 4, 1, 5);
++            const V4 r = __builtin_shufflevector(a, b, 2, 6, 3, 7), s = __builtin_shufflevector(c, d, 2, 6, 3, 7);
++            a = __builtin_shufflevector(p, q, 0, 1, 4, 5); b = __builtin_shufflevector(p, q, 2, 3, 6, 7);
++            c = __builtin_shufflevector(r, s, 0, 1, 4, 5); d = __builtin_shufflevector(r, s, 2, 3, 6, 7);
 +        }
 +
          inline float DB2Gainf(float input)

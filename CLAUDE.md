@@ -627,3 +627,12 @@ build/native/bbrigadier.so, and skins / presets are looked up by it; mpc_remote 
 - SAM'S PR 2 AND ISSUES 3 / 6 (2026-12-29): Amp Env was already hidden here; the PR's test, rule and README warning came in (lane B's numbers
   are 1.2's). The MPC's chunk path calls no endStateLoad(), so convertAmpSwitch() also runs in loadExtraState(). PRESET's number changes
   only once its sound is loaded (clap_entry applyPending / applyProgram); a save loads a waiting preset first (clap_play checks).
+- CPU ROUND 3 (2026-12-29, Eugene: "why is the reverb so expensive", then "the load stays up after release with Hall too"):
+  * CLOUD alone 1650 -> 1000 cycles per sample at Bucket, bit-identical: ~100 delays each worked out its modulation alone, from fields behind
+    its own big buffer. State that is read together must sit together (AllpassDiffuser::Bank, DelayLine::Bank: Scatter() before a setting moves).
+  * The load after release is the CARDS ringing on (FM Chord Monster: 8 cards at ~90 % of the held load until 0.75 s, at -60 dB and less, under
+    the reverb), not the reverb, which only sees the finished mix. A card costs the same loud or quiet.
+  * Cards with GRAIN never used the quiet rule and judged the voice before its output filter: 1 to 2 s of silence per release. Fixed. The exciter
+    envelopes now count only as far as REL DAMP lets them through (his rule: REL DAMP has priority); no factory preset changes by it.
+  * One held note of FM Chord Monster = 4 cards = 13-14 % on the Live III: a card ~1150 cycles per sample (bare BBD + filters ~630); the two lane
+    tubes ~800 together, chorus ~370, HALL ~120.
