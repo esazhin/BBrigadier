@@ -1,6 +1,6 @@
 # BBrigadier
 
-![BBrigadier desktop editor (Steamworks skin): FM Chord Monster, exciter 1 FM with its envelope, exciter 2 HAMMER, resonator LAB with Spill / Harmonics](docs/bbrigadier-clap.png)
+![BBrigadier desktop editor (Steamworks skin): FM Chord Monster, exciter 1 FM with its envelope, exciter 2 HAMMER, resonator LAB with Spill / Harmonics](docs/bbrigadier-editor-1.2.png)
 
 An exciter / resonator synthesizer built around a **bucket-brigade delay line** (BBD) in a filtered feedback loop.
 The ECHON 6 was used as an architectural reference; BBrigadier contains no code from it. Available as a desktop
