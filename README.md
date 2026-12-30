@@ -126,17 +126,43 @@ presets. Browse the complete bank from the plugin preset selector.
 marked USER. A `*` after the name: the settings have changed since. [Content/Parameter Guide.md](<Content/Parameter Guide.md>) explains every parameter, the preset format and how to get a
 darker / brighter / fuller sound; it is made by `python3 tools/make_param_guide.py`.
 
-## Next release
+## Release 1.2.0
 
+> **Automation from 1.1.x: check it once.** New controls moved the numbers of lane B's parameters, the global ones and Preset, so
+> automation recorded on those in 1.1.x may move a different control and has to be drawn again. From 1.2 on the numbers are frozen.
+> Saved projects and presets load as before.
+>
 > **If you automated A or B Amp Env, move that automation to Amp Amount (Off = 0%, On = 100%) BEFORE updating. In
 > REAPER the old automation is dropped on opening and permanently lost when you save. Back up the project first.**
 
 Already updated? Don't save the project. Go back to
 [1.1.1](https://github.com/esazhin/BBrigadier/releases/tag/v1.1.1), open your backup and move the automation there.
 
+New sounds
+- **HARMONICS**: FM overtones on the ringing resonator, nine ratios; the note itself stays as it is.
+- **SPILL**: a second, metallic body behind the loop, from odd harmonics through bell and gong to bar.
+- **FM strike** as an exciter, with its own depth, ratio and envelope.
+- **Exciter 2 can do what exciter 1 does** (Hammer, FM); only Ext In stays with exciter 1.
+- Two factory presets: **FM Chord Monster** and **Reese Bass**.
+
+Presets
+- **SAVE** in the desktop editor keeps your own presets outside the plugin; a `*` marks a preset you have changed.
+- A preset's number now changes together with its sound, and a project saved in between never holds a bit of both.
+
+Lighter
+- Heavy patches take less CPU on the MPC (FM Chord Monster, two notes: 36 -> 30 % of a core on a Live III). The CLOUD reverb alone
+  costs up to 44 % less, on the desktop too.
+- Released notes that can no longer be heard stop sooner in presets that use GRAIN.
+
+Hosts
 - **The old Amp Env switches are hidden from hosts.** Amp Amount replaced them, but hosts still listed them: after a
   reload they read Off with the envelope fully on, and turning them Off did nothing. Projects saved with Amp Env On
-  still open with Amp Amount at 100 % and sound the same.
+  still open with Amp Amount at 100 % and sound the same (now on the MPC too).
+- MIDI controllers have names in the VST3 parameter list ("Ch 1 CC 74"), and the Windows files carry their version.
+- The MPC has screens for all the new controls.
+- A [parameter guide](<Content/Parameter Guide.md>) explains every control.
+
+Thanks to Sam for the bug reports, the ideas and the Amp Env fix.
 
 ## Release 1.1.1
 
